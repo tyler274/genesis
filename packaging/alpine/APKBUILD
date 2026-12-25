@@ -1,0 +1,83 @@
+# Maintainer: calibre-rs maintainers <maintainers@dabney.moe>
+pkgname=calibre-rs
+pkgver=0.1.0
+pkgrel=0
+pkgdesc="Genesis: As I've Written (calibre-rs) — pure-Rust e-book library, OPDS server, reader, audiobook studio, and full-DB backups"
+url="https://github.com/tyler274/genesis"
+arch="x86_64 aarch64"
+license="GPL-3.0-or-later"
+depends="sqlite-libs"
+makedepends="cargo rust openssl-dev sqlite-dev pkgconfig"
+subpackages="
+	$pkgname-cli
+	$pkgname-server
+	$pkgname-openrc
+	"
+source="$pkgname-$pkgver.tar.gz::https://github.com/tyler274/genesis/archive/refs/tags/v$pkgver.tar.gz
+	calibre-rs.initd
+	"
+options="net"
+
+prepare() {
+	default_prepare
+	cargo fetch --target="$CTARGET" --locked
+}
+
+build() {
+	cargo build --release --frozen \
+		--package calibre-cli \
+		--package calibre-server \
+		--package calibre-devices
+}
+
+check() {
+	cargo test --release --frozen \
+		--package calibre-db \
+		--package calibre-formats
+}
+
+package() {
+	depends="$pkgname-cli=$pkgver-r$pkgrel $pkgname-server=$pkgver-r$pkgrel"
+	mkdir -p "$pkgdir"
+}
+
+cli() {
+	pkgdesc="$pkgdesc (CLI tools)"
+	depends="sqlite-libs"
+
+	install -Dm755 "$builddir/target/release/calibredb-rs" \
+		"$subpkgdir/usr/bin/calibredb-rs"
+	install -Dm755 "$builddir/target/release/ebook-convert-rs" \
+		"$subpkgdir/usr/bin/ebook-convert-rs"
+	install -Dm755 "$builddir/target/release/audiobook-rs" \
+		"$subpkgdir/usr/bin/audiobook-rs"
+	install -Dm755 "$builddir/target/release/calibre-migrate-rs" \
+		"$subpkgdir/usr/bin/calibre-migrate-rs"
+}
+
+server() {
+	pkgdesc="$pkgdesc (OPDS/Web server)"
+	depends="sqlite-libs"
+
+	install -Dm755 "$builddir/target/release/calibre-server-rs" \
+		"$subpkgdir/usr/bin/calibre-server-rs"
+
+	if [ -d "$builddir/crates/calibre-web/dist" ]; then
+		mkdir -p "$subpkgdir/usr/share/calibre-rs/web"
+		cp -r "$builddir/crates/calibre-web/dist/." \
+			"$subpkgdir/usr/share/calibre-rs/web/"
+	fi
+
+	install -Dm644 "$builddir/packaging/flatpak/moe.dabney.calibrers.desktop" \
+		"$subpkgdir/usr/share/applications/moe.dabney.calibrers.desktop"
+	install -Dm644 "$builddir/packaging/flatpak/moe.dabney.calibrers.metainfo.xml" \
+		"$subpkgdir/usr/share/metainfo/moe.dabney.calibrers.metainfo.xml"
+}
+
+openrc() {
+	pkgdesc="$pkgdesc (OpenRC init script)"
+	install_if="$pkgname-server=$pkgver-r$pkgrel openrc"
+
+	install -Dm755 "$srcdir/calibre-rs.initd" \
+		"$subpkgdir/etc/init.d/calibre-rs"
+}

@@ -1,0 +1,222 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+defaults:
+  run:
+    working-directory: genesis
+
+jobs:
+  check-hygiene:
+    name: Hygiene, Traceability & DCO
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Genesis
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          path: genesis
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate shell scripts syntax
+        run: bash -n scripts/*.sh
+
+      - name: Run traceability script self-test
+        run: bash scripts/check-traceability.sh --self-test
+
+      - name: Run repository hygiene checks (zero rusqlite, zero books, portable paths)
+        run: bash scripts/check-traceability.sh --repo .
+
+      - name: Verify PR body traceability and commit DCO sign-off
+        if: github.event_name == 'pull_request'
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          COMMIT_RANGE: ${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}
+        run: |
+          bash scripts/check-traceability.sh
+          bash scripts/check-traceability.sh --repo .
+
+  workspace-test:
+    name: Clippy, Workspace Tests & Gutenberg Corpus
+    runs-on: ubuntu-latest
+    needs: check-hygiene
+    steps:
+      - name: Checkout Genesis
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          path: genesis
+          persist-credentials: false
+
+      - name: Checkout sibling voicebox-rs
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: tyler274/voicebox-rs
+          path: voicebox-rs
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: genesis
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libssl-dev libsqlite3-dev
+
+      - name: Cache Project Gutenberg public-domain fixtures
+        uses: actions/cache@v4
+        with:
+          path: genesis/.cache/gutenberg
+          key: gutenberg-fixtures-${{ hashFiles('genesis/tests/fixtures/gutenberg-manifest.json') }}
+
+      - name: Fetch and verify public-domain Project Gutenberg fixtures
+        run: scripts/fetch-gutenberg-fixtures.sh
+
+      - name: Run cargo clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run workspace unit & integration tests (CI=true enforces Gutenberg corpus)
+        env:
+          CI: "true"
+        run: cargo test --workspace
+
+      - name: Run Project Gutenberg corpus verification (release)
+        env:
+          CI: "true"
+        run: cargo test --release -p calibre-formats --test gutenberg_corpus -- --nocapture
+
+      - name: Run Property & Fuzz-Corpus tests
+        run: |
+          cargo test -p calibre-formats --test property_and_fuzz --offline
+          cargo test -p calibre-reader --test property_and_fuzz --offline
+          cargo test -p calibre-studio --test property_and_fuzz --offline
+
+      - name: Run Chaos Monkey & Red-Team Regression tests
+        run: cargo test -p calibre-server --test chaos_monkey --offline
+
+      - name: Run Comic & Mihon Parity tests
+        run: |
+          cargo test -p calibre-formats --test comics_tests --offline
+          cargo test -p calibre-formats --test mihon_local_tests --offline
+          cargo test -p calibre-server --test comics_api --offline
+          cargo test -p calibre-server --test mihon_parity_api --offline
+
+  wasm-build:
+    name: WASM builds (calibre-studio & calibre-web)
+    runs-on: ubuntu-latest
+    needs: check-hygiene
+    steps:
+      - name: Checkout Genesis
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          path: genesis
+          persist-credentials: false
+
+      - name: Checkout sibling voicebox-rs
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: tyler274/voicebox-rs
+          path: voicebox-rs
+          persist-credentials: false
+
+      - name: Install Rust toolchain with wasm32-unknown-unknown
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: genesis
+
+      - name: Check calibre-studio wasm32-unknown-unknown build
+        run: cargo check -p calibre-studio --no-default-features --target wasm32-unknown-unknown
+
+      - name: Check calibre-web wasm32-unknown-unknown build
+        run: cargo check --manifest-path crates/calibre-web/Cargo.toml --target wasm32-unknown-unknown
+
+      - name: Run calibre-web host tests
+        run: cargo test --manifest-path crates/calibre-web/Cargo.toml
+
+  tauri-test:
+    name: Tauri shell tests
+    runs-on: ubuntu-latest
+    needs: check-hygiene
+    steps:
+      - name: Checkout Genesis
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          path: genesis
+          persist-credentials: false
+
+      - name: Checkout sibling voicebox-rs
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: tyler274/voicebox-rs
+          path: voicebox-rs
+          persist-credentials: false
+
+      - name: Install system deps for Tauri on Linux
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: genesis/apps/calibre-tauri/src-tauri
+
+      - name: Ensure Tauri frontendDist directory exists
+        run: mkdir -p crates/calibre-web/dist
+
+      - name: Run calibre-tauri tests
+        run: cargo test --manifest-path apps/calibre-tauri/src-tauri/Cargo.toml
+
+      - name: Run Desktop Embedded Full-Workflow & Chaos tests
+        run: cargo test --manifest-path apps/calibre-tauri/src-tauri/Cargo.toml --test desktop_workflows_and_chaos --offline
+
+  python-typecheck:
+    name: Python strict typecheck (differential tests)
+    runs-on: ubuntu-latest
+    needs: check-hygiene
+    steps:
+      - name: Checkout Genesis
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          path: genesis
+          persist-credentials: false
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install mypy
+        run: pip install mypy
+
+      - name: Run mypy --strict on differential test scripts
+        run: mypy --strict --ignore-missing-imports tests/differential/*.py

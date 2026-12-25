@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "source": "Project Gutenberg (public domain)",
+  "fixtures": [
+    {
+      "id": 1342,
+      "title": "Pride and Prejudice",
+      "author": "Jane Austen",
+      "format": "epub",
+      "filename": "pg1342.epub",
+      "url": "https://www.gutenberg.org/ebooks/1342.epub.noimages",
+      "fallback_url": "https://www.gutenberg.org/cache/epub/1342/pg1342.epub",
+      "sha256": "4e071b337675219acf156126b0676b26d4f6332c523c1c0edb2f0678001eea3d",
+      "bytes": 611793
+    },
+    {
+      "id": 11,
+      "title": "Alice's Adventures in Wonderland",
+      "author": "Lewis Carroll",
+      "format": "epub",
+      "filename": "pg11.epub",
+      "url": "https://www.gutenberg.org/ebooks/11.epub.noimages",
+      "fallback_url": "https://www.gutenberg.org/cache/epub/11/pg11.epub",
+      "sha256": "625ab7b2388bfdc2252f4154a03469258788c77caa62aeb9727e08d4c55800fa",
+      "bytes": 136759
+    },
+    {
+      "id": 84,
+      "title": "Frankenstein",
+      "author": "Mary Wollstonecraft Shelley",
+      "format": "epub",
+      "filename": "pg84.epub",
+      "url": "https://www.gutenberg.org/ebooks/84.epub.noimages",
+      "fallback_url": "https://www.gutenberg.org/cache/epub/84/pg84.epub",
+      "sha256": "4af39abf2fce568360b493c01d3d1a1be8cdf01ab2d819cac58c32b9320af4d6",
+      "bytes": 294205
+    },
+    {
+      "id": 1661,
+      "title": "The Adventures of Sherlock Holmes",
+      "author": "Arthur Conan Doyle",
+      "format": "epub",
+      "filename": "pg1661.epub",
+      "url": "https://www.gutenberg.org/ebooks/1661.epub.noimages",
+      "fallback_url": "https://www.gutenberg.org/cache/epub/1661/pg1661.epub",
+      "sha256": "4297c84d55d638fd50ed99bb33b1221eac354c56460d9b612bbd033f498ecf77",
+      "bytes": 311639
+    },
+    {
+      "id": 201,
+      "title": "Flatland",
+      "author": "Edwin A. Abbott",
+      "format": "epub",
+      "filename": "pg201.epub",
+      "url": "https://www.gutenberg.org/ebooks/201.epub.noimages",
+      "fallback_url": "https://www.gutenberg.org/cache/epub/201/pg201.epub",
+      "sha256": "8806768a50239526903bf5a7cee16174c558a1f0e025f002f63641b0ecb0f403",
+      "bytes": 150190
+    },
+    {
+      "id": 808,
+      "title": "The Pirates of Penzance",
+      "author": "W. S. Gilbert",
+      "format": "txt",
+      "filename": "pg808.txt",
+      "url": "https://www.gutenberg.org/cache/epub/808/pg808.txt",
+      "fallback_url": "https://www.gutenberg.org/files/808/808-0.txt",
+      "sha256": "f3823966c933bf90a7460e06fbf5a81b24abf2edfa63e53b82b62c12cd66b3f1",
+      "bytes": 1292987
+    }
+  ]
+}

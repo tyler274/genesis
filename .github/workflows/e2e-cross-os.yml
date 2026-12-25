@@ -1,0 +1,174 @@
+name: Cross-OS E2E Integration Suite
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+defaults:
+  run:
+    working-directory: genesis
+
+jobs:
+  hygiene:
+    name: Hygiene (zero rusqlite, zero books, shell syntax)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Genesis
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          path: genesis
+          persist-credentials: false
+
+      - name: Run repository hygiene checks
+        run: bash scripts/check-traceability.sh --repo .
+
+      - name: Validate shell scripts syntax
+        run: |
+          bash -n scripts/*.sh
+          bash -n packaging/steam/*.sh
+
+  e2e-cross-os:
+    name: E2E Journey (${{ matrix.os }})
+    needs: hygiene
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout Genesis
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          path: genesis
+          persist-credentials: false
+
+      - name: Checkout sibling voicebox-rs
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: tyler274/voicebox-rs
+          path: voicebox-rs
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: genesis
+
+      - name: Install Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libssl-dev \
+            libsqlite3-dev
+
+      - name: Cache Project Gutenberg public-domain fixtures
+        uses: actions/cache@v4
+        with:
+          path: genesis/.cache/gutenberg
+          key: gutenberg-fixtures-${{ hashFiles('genesis/tests/fixtures/gutenberg-manifest.json') }}
+
+      - name: Verify workspace unit & integration tests
+        shell: bash
+        run: cargo test --workspace --locked
+
+      - name: Run full cross-OS E2E journey test (zero warnings)
+        shell: bash
+        env:
+          RUSTFLAGS: "-D warnings"
+        run: cargo test -p calibre-cli --test e2e_full_journey --locked -- --nocapture
+
+      - name: Verify calibre-migrate-rs CLI help
+        shell: bash
+        run: cargo run -p calibre-devices --bin calibre-migrate-rs --locked -- --help
+
+      - name: Verify calibre-steam crate tests
+        shell: bash
+        run: cargo test --manifest-path crates/calibre-steam/Cargo.toml --locked
+
+  wasm-and-steam-audit:
+    name: WASM Build & Steam Depot Audit (Linux)
+    needs: hygiene
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Genesis
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          path: genesis
+          persist-credentials: false
+
+      - name: Checkout sibling voicebox-rs
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: tyler274/voicebox-rs
+          path: voicebox-rs
+          persist-credentials: false
+
+      - name: Install Rust toolchain with wasm32-unknown-unknown
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: genesis
+
+      - name: Check calibre-studio wasm32-unknown-unknown (no default features)
+        run: cargo check -p calibre-studio --no-default-features --target wasm32-unknown-unknown
+
+      - name: Check calibre-web wasm32-unknown-unknown & host tests
+        run: |
+          cargo check --manifest-path crates/calibre-web/Cargo.toml --target wasm32-unknown-unknown
+          cargo test --manifest-path crates/calibre-web/Cargo.toml
+
+      - name: Stage & audit Steam depots (non_commercial + commercial-safe)
+        run: |
+          chmod +x packaging/steam/*.sh
+          cargo build --release -p calibre-cli -p calibre-server -p calibre-devices
+          packaging/steam/build-steam-depots.sh --stage-dir target/steam-stage-nc
+          packaging/steam/audit-steam-licenses.sh --stage-dir target/steam-stage-nc
+          packaging/steam/build-steam-depots.sh --stage-dir target/steam-stage-comm --commercial-safe
+          packaging/steam/audit-steam-licenses.sh --stage-dir target/steam-stage-comm --commercial-safe
+
+  nix-flake-check:
+    name: NixOS Flake Check (Linux)
+    needs: hygiene
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Genesis
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          path: genesis
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Parse & evaluate flake.nix
+        run: |
+          nix-instantiate --parse flake.nix > /dev/null
+          nix flake show --no-write-lock-file "path:${PWD}"
+
+      - name: Validate packaging manifests
+        run: SKIP_DEB_BUILD=1 bash packaging/validate-packaging.sh

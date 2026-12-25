@@ -1,0 +1,40 @@
+id: moe.dabney.calibrers
+runtime: org.gnome.Platform
+runtime-version: '47'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: calibre-server-rs
+
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --socket=pulseaudio
+  - --device=dri
+  - --filesystem=xdg-documents/Calibre:create
+  - --filesystem=xdg-download:ro
+
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/calibre-rs/cargo
+
+modules:
+  - name: calibre-rs
+    buildsystem: simple
+    build-commands:
+      - cargo build --release --offline -p calibre-cli -p calibre-server -p calibre-devices
+      - install -Dm755 target/release/calibredb-rs /app/bin/calibredb-rs
+      - install -Dm755 target/release/ebook-convert-rs /app/bin/ebook-convert-rs
+      - install -Dm755 target/release/audiobook-rs /app/bin/audiobook-rs
+      - install -Dm755 target/release/calibre-server-rs /app/bin/calibre-server-rs
+      - install -Dm755 target/release/calibre-migrate-rs /app/bin/calibre-migrate-rs
+      - mkdir -p /app/share/calibre-rs/web
+      - cp -r crates/calibre-web/dist/. /app/share/calibre-rs/web/
+      - install -Dm644 packaging/flatpak/moe.dabney.calibrers.desktop /app/share/applications/moe.dabney.calibrers.desktop
+      - install -Dm644 packaging/flatpak/moe.dabney.calibrers.metainfo.xml /app/share/metainfo/moe.dabney.calibrers.metainfo.xml
+    sources:
+      - type: dir
+        path: ../..

@@ -1,0 +1,49 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Genesis",
+  "version": "0.1.0",
+  "identifier": "moe.dabney.calibrers",
+  "build": {
+    "frontendDist": "../../../crates/calibre-web/dist"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Genesis: As I've Written",
+        "width": 1280,
+        "height": 840,
+        "minWidth": 360,
+        "minHeight": 640,
+        "resizable": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http://127.0.0.1:* http://localhost:* https:; media-src 'self' blob: http://127.0.0.1:* http://localhost:* https:; connect-src 'self' blob: http://127.0.0.1:* http://localhost:* https:; font-src 'self' data:; worker-src 'self' blob:; frame-ancestors 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "category": "Productivity",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico",
+      "icons/icon.png"
+    ],
+    "shortDescription": "Pure-Rust e-book library, synchronized read-along player, and AI audiobook studio",
+    "longDescription": "Genesis: As I've Written (calibre-rs) desktop and mobile shell supporting local SeaORM libraries, remote authenticated calibre-server-rs instances, single-file full-DB backups, and hybrid on-device/offloaded neural narration.",
+    "resources": [
+      "../gen/android/app/src/main/assets/models/bundle-manifest.json"
+    ],
+    "android": {
+      "minSdkVersion": 26
+    },
+    "iOS": {
+      "minimumSystemVersion": "16.0"
+    }
+  }
+}

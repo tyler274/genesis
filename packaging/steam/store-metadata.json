@@ -1,0 +1,133 @@
+{
+  "schema_version": 1,
+  "product_name": "Genesis: As I've Written",
+  "app_id_env": "STEAM_APP_ID",
+  "free_release": true,
+  "distribution_profile": "non_commercial",
+  "allow_non_commercial": true,
+  "opt_in_commercial_flag": "--commercial-safe",
+  "opt_in_commercial_env": "CALIBRE_RS_DISTRIBUTION_PROFILE=commercial",
+  "license": "GPL-3.0-or-later",
+  "developer": "calibre-rs maintainers",
+  "publisher": "calibre-rs maintainers",
+  "homepage": "https://github.com/tyler274/genesis",
+  "short_description": "Free pure-Rust e-book library, OPDS server, synchronized read-along reader, and local AI audiobook studio with Steam Cloud sync and Steam Deck controller support.",
+  "supported_platforms": [
+    "linux_x64",
+    "windows_x64",
+    "macos_universal"
+  ],
+  "linux_runtime": {
+    "name": "Steam Linux Runtime 3.0 (sniper)",
+    "app_id": 1628350,
+    "launcher": "launch-steam-linux.sh"
+  },
+  "steam_deck": {
+    "target_resolution": "1280x800",
+    "controller_support": "full",
+    "virtual_keyboard_support": true,
+    "glyph_standard": "Steam Input / ABXY + D-Pad + L1/R1",
+    "big_picture_compatible": true
+  },
+  "steam_cloud": {
+    "enabled": true,
+    "auto_cloud_paths": [
+      {
+        "root": "LinuxXdgDataHome",
+        "path": "calibre-rs/steam-cloud",
+        "pattern": "*.json",
+        "platforms": ["Linux"]
+      },
+      {
+        "root": "WinAppDataRoaming",
+        "path": "calibre-rs/steam-cloud",
+        "pattern": "*.json",
+        "platforms": ["Windows"]
+      },
+      {
+        "root": "MacAppSupport",
+        "path": "calibre-rs/steam-cloud",
+        "pattern": "*.json",
+        "platforms": ["MacOS"]
+      }
+    ],
+    "synced_artifacts": [
+      "readalong-anchors.json (calibre_reader::AnchorStore)",
+      "studio-snapshots/*.json (calibre_studio::StudioSnapshot)"
+    ],
+    "excluded_from_cloud": [
+      "*.epub",
+      "*.pdf",
+      "*.azw",
+      "*.azw3",
+      "*.mobi",
+      "*.m4b",
+      "*.wav",
+      "*.safetensors",
+      "*.pth",
+      "*.gguf"
+    ]
+  },
+  "rich_presence_tokens": [
+    "#Status_Reading",
+    "#Status_Listening",
+    "#Status_DirectingAudiobook",
+    "#Status_PerformingMusical"
+  ],
+  "optional_ai_models": [
+    {
+      "id": "Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+      "license": "Apache-2.0",
+      "commercial_ok": true,
+      "bundled_in_depot": false
+    },
+    {
+      "id": "Qwen/Qwen3-TTS-12Hz-0.6B-Base",
+      "license": "Apache-2.0",
+      "commercial_ok": true,
+      "bundled_in_depot": false
+    },
+    {
+      "id": "hexgrad/Kokoro-82M",
+      "license": "Apache-2.0",
+      "commercial_ok": true,
+      "bundled_in_depot": false
+    },
+    {
+      "id": "openai/whisper-base",
+      "license": "MIT",
+      "commercial_ok": true,
+      "bundled_in_depot": false
+    },
+    {
+      "id": "openai/whisper-tiny",
+      "license": "MIT",
+      "commercial_ok": true,
+      "bundled_in_depot": false
+    },
+    {
+      "id": "openai/whisper-large-v3-turbo",
+      "license": "MIT",
+      "commercial_ok": true,
+      "bundled_in_depot": false
+    },
+    {
+      "id": "MobiusDevelopment/Qwen4-35B-A3B-A8E4-128K",
+      "license": "Apache-2.0",
+      "commercial_ok": true,
+      "bundled_in_depot": false
+    },
+    {
+      "id": "k2-fsa/OmniVoice",
+      "license": "CC-BY-NC-4.0",
+      "commercial_ok": false,
+      "bundled_in_depot": false,
+      "attribution": "OmniVoice by k2-fsa contributors (CC-BY-NC-4.0, https://creativecommons.org/licenses/by-nc/4.0/). Permitted in free non-commercial Steam builds; blocked when --commercial-safe / CALIBRE_RS_DISTRIBUTION_PROFILE=commercial."
+    }
+  ],
+  "ai_generated_content_disclosure": {
+    "uses_pre_generated_ai_content": false,
+    "uses_live_generated_ai_content": true,
+    "store_page_disclosure_template": "Genesis: As I've Written (calibre-rs) is 100% free software with optional, user-initiated local AI features (text-to-speech audiobook narration, speech-to-text read-along alignment, and local LLM scene direction). No AI model weights are bundled in the Steam depot; users choose whether to download open-weight models locally (Apache-2.0 / MIT, plus non-commercial CC-BY-NC-4.0 OmniVoice with full attribution for this free release). Processing runs entirely on the user's own hardware against user-supplied books and public-domain texts. Copyrighted books are never bundled or redistributed. An opt-in commercial-safe mode (--commercial-safe / CALIBRE_RS_DISTRIBUTION_PROFILE=commercial) is also built in to enforce fail-closed exclusion of CC-BY-NC weights."
+  }
+}

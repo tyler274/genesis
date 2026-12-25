@@ -1,0 +1,15 @@
+[package]
+name = "calibre-plugins"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+wasmtime = { version = "48.0.12", default-features = false, features = ["cranelift", "runtime", "std", "wat"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }

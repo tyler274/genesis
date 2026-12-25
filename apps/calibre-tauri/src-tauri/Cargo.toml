@@ -1,0 +1,55 @@
+[workspace]
+resolver = "2"
+members = ["."]
+
+[package]
+name = "calibre-tauri"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "Tauri v2 desktop, Android, and iOS shell for calibre-rs with hybrid on-device mobile AI"
+
+[lib]
+name = "calibre_tauri_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "calibre-tauri"
+path = "src/main.rs"
+
+[features]
+default = []
+tauri-runtime = ["dep:tauri", "dep:tauri-build", "dep:rfd", "dep:tauri-plugin-single-instance"]
+mobile-vulkan = []
+mobile-metal = []
+
+[dependencies]
+calibre-db = { path = "../../../crates/calibre-db" }
+calibre-devices = { path = "../../../crates/calibre-devices" }
+calibre-formats = { path = "../../../crates/calibre-formats" }
+calibre-i18n = { path = "../../../crates/calibre-i18n" }
+calibre-reader = { path = "../../../crates/calibre-reader" }
+calibre-server = { path = "../../../crates/calibre-server" }
+calibre-studio = { path = "../../../crates/calibre-studio" }
+voicebox-core = { path = "../../../../voicebox-rs/crates/voicebox-core" }
+voicebox-engines = { path = "../../../../voicebox-rs/crates/voicebox-engines" }
+
+base64 = "0.22"
+chrono = { version = "0.4", features = ["serde"] }
+reqwest = { version = "0.12", default-features = false, features = ["json"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+thiserror = "2.0"
+tokio = { version = "1.52", features = ["full"] }
+uuid = { version = "1.18", features = ["v4", "serde"] }
+
+tauri = { version = "2.13.1", features = ["tray-icon", "image-png"], optional = true }
+rfd = { version = "0.18", default-features = false, features = ["gtk3"], optional = true }
+tauri-plugin-single-instance = { version = "2.5.5", optional = true }
+
+[build-dependencies]
+tauri-build = { version = "2.8.1", optional = true }
+
+[dev-dependencies]
+tempfile = "3.20"

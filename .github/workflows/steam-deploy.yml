@@ -1,0 +1,139 @@
+name: SteamPipe Deploy
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "SteamPipe branch label (e.g. beta, default)"
+        required: false
+        default: "beta"
+        type: string
+      set_live:
+        description: "SetLive branch name (leave empty to stage without setting live)"
+        required: false
+        default: ""
+        type: string
+      preview:
+        description: "Dry-run preview mode (1 = preview only, 0 = upload)"
+        required: false
+        default: "1"
+        type: string
+      commercial_safe:
+        description: "Opt-in fail-closed commercial mode (excludes CC-BY-NC OmniVoice)"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CALIBRE_RS_DISTRIBUTION_PROFILE: ${{ inputs.commercial_safe && 'commercial' || 'non_commercial' }}
+
+defaults:
+  run:
+    working-directory: genesis
+
+jobs:
+  stage-and-audit:
+    name: Build, Stage & Audit Steam Depots
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Genesis
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          path: genesis
+          persist-credentials: false
+
+      - name: Checkout sibling voicebox-rs
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: tyler274/voicebox-rs
+          path: voicebox-rs
+          persist-credentials: false
+
+      - name: Verify repository hygiene (zero rusqlite, zero books, portable paths)
+        run: bash scripts/check-traceability.sh --repo .
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: genesis
+
+      - name: Test calibre-steam crate (policy, Cloud sync, Gamepad)
+        run: cargo test --manifest-path crates/calibre-steam/Cargo.toml
+
+      - name: Build Linux release binaries
+        run: |
+          cargo build --release -p calibre-cli -p calibre-server
+
+      - name: Validate Steam packaging shell scripts
+        run: bash -n packaging/steam/*.sh
+
+      - name: Stage Steam depots (default free/non-commercial; opt-in --commercial-safe)
+        env:
+          STEAM_APP_ID: ${{ vars.STEAM_APP_ID || '480' }}
+          STEAM_DEPOT_LINUX_X64: ${{ vars.STEAM_DEPOT_LINUX_X64 || '481' }}
+          STEAM_DEPOT_WINDOWS_X64: ${{ vars.STEAM_DEPOT_WINDOWS_X64 || '482' }}
+          STEAM_DEPOT_MACOS_UNIVERSAL: ${{ vars.STEAM_DEPOT_MACOS_UNIVERSAL || '483' }}
+          STEAM_DEPOT_SHARED_WEB: ${{ vars.STEAM_DEPOT_SHARED_WEB || '484' }}
+          STEAM_BRANCH: ${{ inputs.branch || 'beta' }}
+          STEAM_SET_LIVE: ${{ inputs.set_live || '' }}
+          STEAM_PREVIEW: ${{ inputs.preview || '1' }}
+          COMMERCIAL_SAFE: ${{ inputs.commercial_safe && '1' || '0' }}
+        run: |
+          chmod +x packaging/steam/*.sh
+          EXTRA_ARGS=()
+          if [ "${COMMERCIAL_SAFE}" = "1" ]; then
+            EXTRA_ARGS+=(--commercial-safe)
+          fi
+          packaging/steam/build-steam-depots.sh --strict-release "${EXTRA_ARGS[@]}"
+
+      - name: Run standalone license & content audit
+        env:
+          COMMERCIAL_SAFE: ${{ inputs.commercial_safe && '1' || '0' }}
+        run: |
+          EXTRA_ARGS=()
+          if [ "${COMMERCIAL_SAFE}" = "1" ]; then
+            EXTRA_ARGS+=(--commercial-safe)
+          fi
+          packaging/steam/audit-steam-licenses.sh --stage-dir target/steam-stage "${EXTRA_ARGS[@]}"
+
+      - name: Upload SteamPipe build via steamcmd (dry-run safe without secrets)
+        env:
+          STEAM_CONFIG_VDF: ${{ secrets.STEAM_CONFIG_VDF }}
+          STEAM_USERNAME: ${{ secrets.STEAM_USERNAME }}
+          STEAM_APP_ID: ${{ vars.STEAM_APP_ID || '480' }}
+          STEAM_BRANCH: ${{ inputs.branch || 'beta' }}
+          STEAM_SET_LIVE: ${{ inputs.set_live || '' }}
+          STEAM_PREVIEW: ${{ inputs.preview || '1' }}
+        run: |
+          if [ -z "${STEAM_CONFIG_VDF}" ] || [ -z "${STEAM_USERNAME}" ]; then
+            echo "INFO: STEAM_CONFIG_VDF / STEAM_USERNAME secret not configured — completing in dry-run safe mode."
+            echo "Rendered VDFs verified under target/steam-vdf/:"
+            ls -la target/steam-vdf/ || true
+            exit 0
+          fi
+
+          if [ ! -f target/steam-vdf/app_build.vdf ]; then
+            echo "ERROR: rendered target/steam-vdf/app_build.vdf missing" >&2
+            exit 1
+          fi
+
+          mkdir -p "${HOME}/.local/share/Steam/config"
+          printf '%s' "${STEAM_CONFIG_VDF}" > "${HOME}/.local/share/Steam/config/config.vdf"
+          chmod 0600 "${HOME}/.local/share/Steam/config/config.vdf"
+
+          STEAMCMD_DIR="${RUNNER_TEMP}/steamcmd"
+          mkdir -p "${STEAMCMD_DIR}"
+          curl -fsSL "https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz" | tar -xz -C "${STEAMCMD_DIR}"
+          "${STEAMCMD_DIR}/steamcmd.sh" \
+            +login "${STEAM_USERNAME}" \
+            +run_app_build "$(pwd)/target/steam-vdf/app_build.vdf" \
+            +quit

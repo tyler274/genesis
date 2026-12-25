@@ -1,0 +1,36 @@
+// SteamPipe Depot Script — macOS Universal (arm64 + x86_64)
+// Contains: Calibre-RS.app
+// Default Policy: DistributionProfile::NonCommercial (100% free release; allows OmniVoice CC-BY-NC-4.0 with attribution)
+// Opt-in Commercial Toggle: build-steam-depots.sh --commercial-safe / CALIBRE_RS_DISTRIBUTION_PROFILE=commercial
+
+"DepotBuild"
+{
+	"DepotID" "${STEAM_DEPOT_MACOS_UNIVERSAL}"
+	"ContentRoot" "${STEAM_CONTENT_ROOT}/macos_universal"
+
+	"FileMapping"
+	{
+		"LocalPath" "*"
+		"DepotPath" "."
+		"Recursive" "1"
+	}
+
+	// Defense-in-depth exclusions: never upload dSYMs, copyrighted books, or bundled model weights.
+	"FileExclusion" "*.dSYM"
+	"FileExclusion" "*.DS_Store"
+	"FileExclusion" "*.epub"
+	"FileExclusion" "*.pdf"
+	"FileExclusion" "*.azw"
+	"FileExclusion" "*.azw3"
+	"FileExclusion" "*.mobi"
+	"FileExclusion" "*.m4b"
+	"FileExclusion" "*.cbz"
+	"FileExclusion" "*.cbr"
+	"FileExclusion" "*.fb2"
+	"FileExclusion" "*.safetensors"
+	"FileExclusion" "*.pth"
+	"FileExclusion" "*.pt"
+	"FileExclusion" "*.gguf"
+	"FileExclusion" "*.onnx"
+	"FileExclusion" "*.ckpt"
+}
