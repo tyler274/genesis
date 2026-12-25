@@ -149,7 +149,7 @@ jobs:
           cargo build --manifest-path crates/calibre-web/Cargo.toml --release --target wasm32-unknown-unknown
           mkdir -p crates/calibre-web/dist/brand
           wasm-bindgen --target web --out-dir crates/calibre-web/dist --no-typescript crates/calibre-web/target/wasm32-unknown-unknown/release/calibre_web.wasm
-          cp -f crates/calibre-web/index.html crates/calibre-web/manifest.webmanifest crates/calibre-web/dist/
+          cp -f crates/calibre-web/index.html crates/calibre-web/assets/manifest.webmanifest crates/calibre-web/dist/
           cp -f crates/calibre-web/assets/*.css crates/calibre-web/dist/
           cp -f crates/calibre-web/assets/brand/*.png crates/calibre-web/dist/brand/
 
