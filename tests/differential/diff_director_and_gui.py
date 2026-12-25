@@ -39,7 +39,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
+from typing import Any
 
 
 def find_repo_root() -> Path:
@@ -56,7 +57,7 @@ CALIBRE_UI_STUDIO_RS = ROOT / "crates" / "calibre-ui" / "src" / "studio.rs"
 CALIBRE_WEB_API_TYPES_RS = ROOT / "crates" / "calibre-web" / "src" / "api_types.rs"
 
 
-def load_director_module():
+def load_director_module() -> ModuleType:
     if not DIRECTOR_PY.is_file():
         raise FileNotFoundError(f"director.py not found at {DIRECTOR_PY}")
     spec = importlib.util.spec_from_file_location("voicebox_director", DIRECTOR_PY)
@@ -83,7 +84,7 @@ def ensure_probe_binary() -> Path:
     return PROBE_BIN
 
 
-def run_director_differential() -> dict:
+def run_director_differential() -> dict[str, Any]:
     director = load_director_module()
     probe_bin = ensure_probe_binary()
 
@@ -295,7 +296,8 @@ def run_director_differential() -> dict:
         mismatches.append(f"batches mismatch: py={py_batches} rs={rust['batches']}")
 
     # 3. spoken_text / apply_pronunciations parity
-    for i, case in enumerate(pronunciation_cases):
+    pron_cases: list[dict[str, Any]] = pronunciation_cases
+    for i, case in enumerate(pron_cases):
         rs_entry = rust["pronunciation_results"][i]
         plan = director.NarrationPlan(pronunciations=dict(case["rules"]))
         try:
@@ -307,7 +309,8 @@ def run_director_differential() -> dict:
                 mismatches.append(f"spoken_text[{case['name']}]: py raised ValueError, rs ok={rs_entry}")
 
     # 4. merge_cast parity
-    for i, case in enumerate(cast_merge_cases):
+    cast_cases: list[dict[str, Any]] = cast_merge_cases
+    for i, case in enumerate(cast_cases):
         rs_entry = rust["cast_merge_results"][i]
         try:
             py_cast = director.merge_cast(dict(case["initial_cast"]), {"characters": case["characters"]})
@@ -318,7 +321,8 @@ def run_director_differential() -> dict:
                 mismatches.append(f"merge_cast[{case['name']}]: py raised ValueError, rs ok={rs_entry}")
 
     # 5. check_cues parity
-    for i, case in enumerate(cue_validation_cases):
+    cue_cases: list[dict[str, Any]] = cue_validation_cases
+    for i, case in enumerate(cue_cases):
         rs_entry = rust["cue_validation_results"][i]
         py_group = [
             director.Passage(p["id"], p["scene"], p["kind"], p["text"], 0, p.get("paragraph_end", False), p.get("turn", ""))
@@ -335,7 +339,8 @@ def run_director_differential() -> dict:
     # 6. adaptive_num_ctx parity
     # Rust intentionally buckets num_ctx strictly to VRAM-residency power-of-two tiers
     # (4096 / 8192 / 16384) to prevent Ollama KV-cache / model reloads between requests.
-    for i, case in enumerate(num_ctx_cases):
+    ctx_cases: list[dict[str, Any]] = num_ctx_cases
+    for i, case in enumerate(ctx_cases):
         py_ctx = director.adaptive_num_ctx(case["messages"], case["predict"])
         rs_ctx = rust["num_ctx_results"][i]
         expected_bucket = 4096 if py_ctx <= 4096 else 8192 if py_ctx <= 8192 else 16384
@@ -360,10 +365,16 @@ def run_director_differential() -> dict:
 def free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+        return int(s.getsockname()[1])
 
 
-def http_json(method: str, url: str, body: dict | None = None, token: str | None = None, timeout: float = 15.0):
+def http_json(
+    method: str,
+    url: str,
+    body: dict[str, Any] | None = None,
+    token: str | None = None,
+    timeout: float = 15.0,
+) -> tuple[int, dict[str, Any], dict[str, str]]:
     data = json.dumps(body).encode("utf-8") if body is not None else None
     headers = {"Content-Type": "application/json"}
     if token:
@@ -374,8 +385,8 @@ def http_json(method: str, url: str, body: dict | None = None, token: str | None
         return resp.status, json.loads(raw.decode("utf-8")), dict(resp.headers)
 
 
-def http_bytes(url: str, token: str | None = None, timeout: float = 15.0) -> tuple[int, bytes, dict]:
-    headers = {}
+def http_bytes(url: str, token: str | None = None, timeout: float = 15.0) -> tuple[int, bytes, dict[str, str]]:
+    headers: dict[str, str] = {}
     if token:
         headers["Authorization"] = f"Bearer {token}"
     req = urllib.request.Request(url, headers=headers, method="GET")
@@ -383,9 +394,9 @@ def http_bytes(url: str, token: str | None = None, timeout: float = 15.0) -> tup
         return resp.status, resp.read(), dict(resp.headers)
 
 
-def read_sse_events(url: str, token: str, max_events: int = 12, timeout: float = 8.0) -> list[dict]:
+def read_sse_events(url: str, token: str, max_events: int = 12, timeout: float = 8.0) -> list[dict[str, Any]]:
     req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"}, method="GET")
-    events: list[dict] = []
+    events: list[dict[str, Any]] = []
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         cur_event = None
         cur_data = []
@@ -409,7 +420,7 @@ def read_sse_events(url: str, token: str, max_events: int = 12, timeout: float =
     return events
 
 
-def check_ui_and_web_source_contracts(director_mod, chunk_sample: dict) -> dict:
+def check_ui_and_web_source_contracts(director_mod: ModuleType, chunk_sample: dict[str, Any]) -> dict[str, Any]:
     """Compare native `calibre-ui` and WASM `calibre-web` contracts against live server JSON."""
     ui_text = CALIBRE_UI_STUDIO_RS.read_text(encoding="utf-8") if CALIBRE_UI_STUDIO_RS.is_file() else ""
     web_text = CALIBRE_WEB_API_TYPES_RS.read_text(encoding="utf-8") if CALIBRE_WEB_API_TYPES_RS.is_file() else ""
@@ -443,7 +454,7 @@ def check_ui_and_web_source_contracts(director_mod, chunk_sample: dict) -> dict:
     }
 
 
-def run_gui_api_differential() -> dict:
+def run_gui_api_differential() -> dict[str, Any]:
     director = load_director_module()
     if not CALIBREDB_BIN.is_file() or not SERVER_BIN.is_file():
         raise RuntimeError(f"Missing server/cli binaries: {CALIBREDB_BIN}, {SERVER_BIN}")

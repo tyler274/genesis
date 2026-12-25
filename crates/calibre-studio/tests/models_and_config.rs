@@ -596,11 +596,11 @@ fn resolve_voice_or_default_design_and_legacy_aliases() {
 #[tokio::test]
 async fn scan_local_detects_packaged_design_bundle_dir() {
     let expected_local = Path::new(DEFAULT_DESIGN_LOCAL_DIR);
-    assert!(
-        expected_local.join("voice_bundle.json").is_file(),
-        "expected packaged bundle at {}",
-        expected_local.display()
-    );
+    if !expected_local.join("voice_bundle.json").is_file() {
+        // Only present on local workstations with the private Design voice bundle installed.
+        assert_eq!(detect_local_design_bundle_dir(), None);
+        return;
+    }
     let detected = detect_local_design_bundle_dir().expect("local Design bundle detected");
     assert_eq!(detected, expected_local);
 

@@ -86,6 +86,10 @@ jobs:
           path: genesis/.cache/gutenberg
           key: gutenberg-fixtures-${{ hashFiles('genesis/tests/fixtures/gutenberg-manifest.json') }}
 
+      - name: Fetch and verify public-domain Project Gutenberg fixtures
+        shell: bash
+        run: bash scripts/fetch-gutenberg-fixtures.sh
+
       - name: Verify workspace unit & integration tests
         shell: bash
         run: cargo test --workspace --locked
@@ -138,6 +142,16 @@ jobs:
         run: |
           cargo check --manifest-path crates/calibre-web/Cargo.toml --target wasm32-unknown-unknown
           cargo test --manifest-path crates/calibre-web/Cargo.toml
+
+      - name: Build calibre-web dist bundle for Steam depot staging
+        run: |
+          cargo install wasm-bindgen-cli --version 0.2.129 --locked || cargo install wasm-bindgen-cli --locked
+          cargo build --manifest-path crates/calibre-web/Cargo.toml --release --target wasm32-unknown-unknown
+          mkdir -p crates/calibre-web/dist/brand
+          wasm-bindgen --target web --out-dir crates/calibre-web/dist --no-typescript crates/calibre-web/target/wasm32-unknown-unknown/release/calibre_web.wasm
+          cp -f crates/calibre-web/index.html crates/calibre-web/manifest.webmanifest crates/calibre-web/dist/
+          cp -f crates/calibre-web/assets/*.css crates/calibre-web/dist/
+          cp -f crates/calibre-web/assets/brand/*.png crates/calibre-web/dist/brand/
 
       - name: Stage & audit Steam depots (non_commercial + commercial-safe)
         run: |

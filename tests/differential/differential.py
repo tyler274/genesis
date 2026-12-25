@@ -23,6 +23,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_BIN = ROOT / "target" / "debug" / "calibredb-rs"
@@ -86,7 +87,9 @@ def seed_disposable_library(rs_bin: Path, lib_dir: Path, fixture_dir: Path) -> N
             raise RuntimeError(f"calibredb-rs add failed: {err or out}")
 
 
-def python_calibredb_probe(lib_dir: Path) -> tuple[str, list[dict] | None, dict[str, str] | None, list[float]]:
+def python_calibredb_probe(
+    lib_dir: Path,
+) -> tuple[str, list[dict[str, Any]] | None, dict[str, str] | None, list[float]]:
     """Returns (mode, list_rows, search_map, latencies_ms)."""
     calibredb = shutil.which("calibredb")
     fields = "title,authors,tags,series,series_index,isbn,publisher"
@@ -166,7 +169,7 @@ print(json.dumps({"rows": rows, "search": search_map, "elapsed_ms": (time.perf_c
     return "calibre-debug (GUI lock active)", payload["rows"], payload["search"], latencies
 
 
-def normalize_row(row: dict) -> dict:
+def normalize_row(row: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": int(row["id"]),
         "title": row.get("title", ""),
@@ -225,7 +228,7 @@ def main() -> int:
 
         py_mode, py_rows_raw, py_search, py_latencies = python_calibredb_probe(lib_dir)
 
-        report: dict = {
+        report: dict[str, Any] = {
             "mode": py_mode,
             "books": len(rs_rows),
             "rs_binary": str(rs_bin),

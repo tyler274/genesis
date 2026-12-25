@@ -280,11 +280,14 @@ else
 fi
 
 section "6. Real Debian (.deb) build & archive inspection"
-DEB_ARGS=()
-if [ "${SKIP_DEB_BUILD:-0}" = "1" ]; then
-  DEB_ARGS+=(--skip-build)
-fi
-if "${REPO_ROOT}/packaging/deb/build-deb.sh" "${DEB_ARGS[@]}"; then
+if [ "${SKIP_DEB_BUILD:-0}" = "1" ] && [ ! -x "${REPO_ROOT}/target/release/calibredb-rs" ]; then
+  skip "SKIP_DEB_BUILD=1 and release binaries not built; skipping .deb build & inspection"
+else
+  DEB_ARGS=()
+  if [ "${SKIP_DEB_BUILD:-0}" = "1" ]; then
+    DEB_ARGS+=(--skip-build)
+  fi
+  if "${REPO_ROOT}/packaging/deb/build-deb.sh" "${DEB_ARGS[@]}"; then
   DEB_FILE="$(ls -1 "${REPO_ROOT}"/target/packages/calibre-rs_*_amd64.deb | head -n 1)"
   DEB_TMP="$(mktemp -d "${TMPDIR:-/tmp}/calibre-deb-verify.XXXXXX")"
   trap 'rm -rf "${DEB_TMP}"' EXIT
@@ -365,8 +368,9 @@ if "${REPO_ROOT}/packaging/deb/build-deb.sh" "${DEB_ARGS[@]}"; then
 
   printf '  [INFO] .deb size: %s\n' "$(ls -lh "${DEB_FILE}" | awk '{print $5 " (" $9 ")"}')"
   printf '  [INFO] .deb sha256: %s\n' "$(sha256sum "${DEB_FILE}" | awk '{print $1}')"
-else
-  fail "packaging/deb/build-deb.sh failed"
+  else
+    fail "packaging/deb/build-deb.sh failed"
+  fi
 fi
 
 section "7. Copyright / fixture exclusion check in packaging/"
