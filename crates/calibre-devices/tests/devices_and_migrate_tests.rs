@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
@@ -151,7 +152,6 @@ fn sync_plan_applies_checksum_verified_copies_and_preserves_unrelated_files() {
 fn transfer_book_rejects_traversal_symlinks_and_checksum_mismatch() {
     let mounts = TempDir::new().expect("mounts");
     let src_dir = TempDir::new().expect("src");
-    let outside = TempDir::new().expect("outside");
     let (kobo, _kindle, _generic) = make_simulated_mounts(mounts.path());
     let device = detect_devices_in([&kobo]).into_iter().next().expect("kobo");
 
@@ -168,22 +168,26 @@ fn transfer_book_rejects_traversal_symlinks_and_checksum_mismatch() {
         Err(DeviceError::UnsafePath(_))
     ));
 
-    // Symlink source rejected.
-    let src_link = src_dir.path().join("link.epub");
-    symlink(&src, &src_link).expect("symlink src");
-    assert!(matches!(
-        transfer_book(&device, &src_link, Path::new("ok.epub"), None),
-        Err(DeviceError::SymlinkRejected(_))
-    ));
+    #[cfg(unix)]
+    {
+        let outside = TempDir::new().expect("outside");
+        // Symlink source rejected.
+        let src_link = src_dir.path().join("link.epub");
+        symlink(&src, &src_link).expect("symlink src");
+        assert!(matches!(
+            transfer_book(&device, &src_link, Path::new("ok.epub"), None),
+            Err(DeviceError::SymlinkRejected(_))
+        ));
 
-    // Symlink destination directory escaping device root rejected.
-    fs::create_dir_all(&device.books_dir).expect("books dir");
-    let escape_dir = device.books_dir.join("evil");
-    symlink(outside.path(), &escape_dir).expect("symlink dir");
-    assert!(matches!(
-        transfer_book(&device, &src, Path::new("evil/book.epub"), None),
-        Err(DeviceError::SymlinkRejected(_))
-    ));
+        // Symlink destination directory escaping device root rejected.
+        fs::create_dir_all(&device.books_dir).expect("books dir");
+        let escape_dir = device.books_dir.join("evil");
+        symlink(outside.path(), &escape_dir).expect("symlink dir");
+        assert!(matches!(
+            transfer_book(&device, &src, Path::new("evil/book.epub"), None),
+            Err(DeviceError::SymlinkRejected(_))
+        ));
+    }
 
     // Expected checksum mismatch leaves existing file untouched and cleans temp files.
     let good_sha = sha256_bytes(b"GOOD-BOOK-DATA");
@@ -289,6 +293,7 @@ async fn migrate_dry_run_and_apply_preserve_source_and_verify_integrity() {
     assert!(target_path.join(".voicebox/readalong/neuromancer.json").is_file());
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn migrate_rolls_back_existing_target_on_failure() {
     let source_dir = TempDir::new().expect("source");

@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
@@ -446,22 +447,28 @@ async fn full_db_backup_dedup_compress_verify_tamper_and_lossless_restore() {
 async fn full_db_backup_rejects_symlinks_and_traversal_entries() {
     let tmp = TempDir::new().expect("tempdir");
     let lib_dir = tmp.path().join("lib");
-    let outside = tmp.path().join("outside.txt");
     fs::create_dir_all(&lib_dir).expect("lib dir");
-    fs::write(&outside, b"outside secret").expect("outside");
 
     let _ = seed_library(&lib_dir, "SymlinkTest", false).await;
-    symlink(&outside, lib_dir.join("evil_link.txt")).expect("symlink");
-
     let backup_path = tmp.path().join("symlink.calibre-backup.db");
-    let err = create_full_db_backup(&lib_dir, &backup_path, &FullBackupOptions::default())
-        .await
-        .expect_err("must reject symlink");
-    assert!(matches!(err, DeviceError::SymlinkRejected(_)), "got {err:?}");
-    assert!(!backup_path.exists());
 
-    // Remove symlink, create clean backup, then inject traversal path into backup_files.
-    fs::remove_file(lib_dir.join("evil_link.txt")).expect("rm symlink");
+    #[cfg(unix)]
+    {
+        let outside = tmp.path().join("outside.txt");
+        fs::write(&outside, b"outside secret").expect("outside");
+        symlink(&outside, lib_dir.join("evil_link.txt")).expect("symlink");
+
+        let err = create_full_db_backup(&lib_dir, &backup_path, &FullBackupOptions::default())
+            .await
+            .expect_err("must reject symlink");
+        assert!(matches!(err, DeviceError::SymlinkRejected(_)), "got {err:?}");
+        assert!(!backup_path.exists());
+
+        // Remove symlink before running the traversal-entry check below.
+        fs::remove_file(lib_dir.join("evil_link.txt")).expect("rm symlink");
+    }
+
+    // Create clean backup, then inject traversal path into backup_files.
     create_full_db_backup(&lib_dir, &backup_path, &FullBackupOptions::default())
         .await
         .expect("clean backup");
