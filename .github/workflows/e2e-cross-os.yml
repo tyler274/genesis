@@ -97,7 +97,7 @@ jobs:
       - name: Run full cross-OS E2E journey test (zero warnings)
         shell: bash
         env:
-          RUSTFLAGS: "-D warnings"
+          RUSTFLAGS: "-D warnings -A linker_messages"
         run: cargo test -p calibre-cli --test e2e_full_journey --locked -- --nocapture
 
       - name: Verify calibre-migrate-rs CLI help

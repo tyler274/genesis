@@ -7,8 +7,10 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 use calibre_db::{CustomColumnValue, Library, NewBook};
+#[cfg(unix)]
+use calibre_devices::DeviceError;
 use calibre_devices::{
-    DeviceError, FullBackupOptions, SwitchMode, backup_blobs, backup_files, create_full_db_backup,
+    FullBackupOptions, SwitchMode, backup_blobs, backup_files, create_full_db_backup,
     discover_python_calibre_libraries, inspect_full_db_backup, restore_full_db_backup,
     sha256_file, switch_from_python_calibre, verify_full_db_backup,
 };
