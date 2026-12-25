@@ -820,9 +820,20 @@ pub(crate) fn validate_safe_fs_path(path: &Path, label: &str) -> Result<(), ApiE
             "{label} must not contain NUL bytes"
         )));
     }
+    #[cfg(not(windows))]
     if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
         return Err(ApiError::bad_request(format!(
             "{label} must not contain a Windows drive prefix"
+        )));
+    }
+    #[cfg(windows)]
+    if bytes.len() >= 2
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && !(bytes.len() >= 3 && (bytes[2] == b'\\' || bytes[2] == b'/'))
+    {
+        return Err(ApiError::bad_request(format!(
+            "{label} must not be a drive-relative Windows path"
         )));
     }
     if bytes
@@ -844,10 +855,24 @@ pub(crate) fn validate_safe_fs_path(path: &Path, label: &str) -> Result<(), ApiE
     let mut has_normal = false;
     for component in path.components() {
         match component {
-            Component::ParentDir | Component::CurDir | Component::Prefix(_) => {
+            Component::ParentDir | Component::CurDir => {
                 return Err(ApiError::bad_request(format!(
-                    "{label} must not contain dot, parent traversal, or prefix segments"
+                    "{label} must not contain dot or parent traversal segments"
                 )));
+            }
+            #[cfg(not(windows))]
+            Component::Prefix(_) => {
+                return Err(ApiError::bad_request(format!(
+                    "{label} must not contain prefix segments"
+                )));
+            }
+            #[cfg(windows)]
+            Component::Prefix(prefix) => {
+                if !matches!(prefix.kind(), std::path::Prefix::Disk(_)) {
+                    return Err(ApiError::bad_request(format!(
+                        "{label} must not contain non-disk path prefixes"
+                    )));
+                }
             }
             Component::Normal(_) => has_normal = true,
             Component::RootDir => {}
