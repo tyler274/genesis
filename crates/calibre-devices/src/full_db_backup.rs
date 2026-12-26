@@ -1086,6 +1086,10 @@ fn walk_state_files(
             .map_err(|_| DeviceError::UnsafePath(path.display().to_string()))?;
 
         if meta.file_type().is_dir() {
+            // Skip recursive backup archives/temp files inside `<state_dir>/backups`.
+            if rel == Path::new("backups") || rel.starts_with("backups") {
+                continue;
+            }
             walk_state_files(
                 root,
                 &path,
@@ -1268,6 +1272,8 @@ fn is_temp_artifact(path: &Path) -> bool {
         .and_then(|s| s.to_str())
         .unwrap_or_default();
     name.ends_with(".tmp")
+        || name.ends_with("-shm")
+        || name.ends_with(".shm")
         || name.starts_with(".calibre-backup-")
         || name.starts_with(".calibre-migrate-")
 }

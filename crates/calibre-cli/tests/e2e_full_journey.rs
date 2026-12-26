@@ -1598,7 +1598,12 @@ async fn full_end_to_end_calibre_and_audiobook_journey() {
         }),
     )
     .await;
-    assert_eq!(bkp_create.status, 200);
+    assert_eq!(
+        bkp_create.status,
+        200,
+        "backup/create failed: body={}",
+        String::from_utf8_lossy(&bkp_create.body)
+    );
     let bkp_path = bkp_create.json()["backup_path"].as_str().unwrap().to_string();
     assert!(Path::new(&bkp_path).is_file());
 
