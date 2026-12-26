@@ -461,7 +461,8 @@ pub async fn create_full_db_backup(
 
     // Sync temp DB file to disk and atomically rename into final destination.
     {
-        let f = OpenOptions::new().read(true).open(&tmp_backup_path)?;
+        // Windows FlushFileBuffers() requires GENERIC_WRITE access.
+        let f = OpenOptions::new().read(true).write(true).open(&tmp_backup_path)?;
         f.sync_all()?;
     }
     fs::rename(&tmp_backup_path, out_backup_db_path)?;
