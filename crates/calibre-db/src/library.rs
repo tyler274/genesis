@@ -1534,15 +1534,15 @@ impl Library {
             mut book_ids,
             mut book_formats,
         ) = tokio::try_join!(
-            authors_fut,
-            tags_fut,
-            series_fut,
-            publishers_fut,
-            comments_fut,
-            ratings_fut,
-            languages_fut,
-            identifiers_fut,
-            formats_fut,
+            Box::pin(authors_fut),
+            Box::pin(tags_fut),
+            Box::pin(series_fut),
+            Box::pin(publishers_fut),
+            Box::pin(comments_fut),
+            Box::pin(ratings_fut),
+            Box::pin(languages_fut),
+            Box::pin(identifiers_fut),
+            Box::pin(formats_fut),
         )?;
 
         let mut records = Vec::with_capacity(book_rows.len());
