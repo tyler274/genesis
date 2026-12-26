@@ -1,7 +1,7 @@
 // SteamPipe Depot Script — Shared Web Assets & License Notices (all platforms)
-// Contains: web/ (from crates/calibre-web/dist/), THIRD_PARTY_NOTICES.md, distribution-policy.json
+// Contains: web/ (from crates/genesis-web/dist/), THIRD_PARTY_NOTICES.md, distribution-policy.json
 // Default Policy: DistributionProfile::NonCommercial (100% free release; allows OmniVoice CC-BY-NC-4.0 with attribution)
-// Opt-in Commercial Toggle: build-steam-depots.sh --commercial-safe / CALIBRE_RS_DISTRIBUTION_PROFILE=commercial
+// Opt-in Commercial Toggle: build-steam-depots.sh --commercial-safe / GENESIS_DISTRIBUTION_PROFILE=commercial
 
 "DepotBuild"
 {

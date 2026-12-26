@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build a macOS .app bundle and compressed .dmg disk image for calibre-rs.
-# Produces: target/packages/Calibre-RS-<version>-<arch>.dmg
+# Build a macOS .app bundle and compressed .dmg disk image for Genesis.
+# Produces: target/packages/Genesis-<version>-<arch>.dmg
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
@@ -42,20 +42,20 @@ if [ -z "${VERSION}" ]; then
 fi
 
 BINS=(
-  calibredb-rs
-  ebook-convert-rs
-  audiobook-rs
-  calibre-server-rs
-  calibre-migrate-rs
+  genesis-db
+  genesis-convert
+  genesis-audiobook
+  genesis-server
+  genesis-migrate
 )
 
 build_target() {
   local target="$1"
   echo "==> Building release binaries for ${target}"
   (cd "${REPO_ROOT}" && cargo build --release --locked --target "${target}" \
-    -p calibre-cli \
-    -p calibre-server \
-    -p calibre-devices)
+    -p genesis-cli \
+    -p genesis-server \
+    -p genesis-devices)
 }
 
 if [ "${SKIP_BUILD}" -eq 0 ]; then
@@ -77,10 +77,10 @@ if [ "${SKIP_BUILD}" -eq 0 ]; then
   esac
 fi
 
-WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/calibre-rs-dmg.XXXXXX")"
+WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/genesis-dmg.XXXXXX")"
 trap 'rm -rf "${WORK_DIR}"' EXIT
 
-APP_DIR="${WORK_DIR}/Calibre-RS.app"
+APP_DIR="${WORK_DIR}/Genesis.app"
 CONTENTS_DIR="${APP_DIR}/Contents"
 MACOS_DIR="${CONTENTS_DIR}/MacOS"
 RESOURCES_DIR="${CONTENTS_DIR}/Resources"
@@ -105,7 +105,7 @@ for bin in "${BINS[@]}"; do
   esac
 done
 
-WEB_DIST="${REPO_ROOT}/crates/calibre-web/dist"
+WEB_DIST="${REPO_ROOT}/crates/genesis-web/dist"
 if [ ! -f "${WEB_DIST}/index.html" ]; then
   echo "ERROR: web dist missing at ${WEB_DIST}/index.html" >&2
   exit 1
@@ -120,9 +120,9 @@ cat > "${CONTENTS_DIR}/Info.plist" <<EOF
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleExecutable</key>
-  <string>calibre-server-rs</string>
+  <string>genesis-server</string>
   <key>CFBundleIdentifier</key>
-  <string>moe.dabney.calibrers</string>
+  <string>moe.dabney.genesis</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
@@ -164,7 +164,7 @@ mkdir -p "${DMG_STAGE}"
 cp -a "${APP_DIR}" "${DMG_STAGE}/"
 ln -s /Applications "${DMG_STAGE}/Applications"
 
-DMG_PATH="${OUT_DIR}/Calibre-RS-${VERSION}-${ARCH}.dmg"
+DMG_PATH="${OUT_DIR}/Genesis-${VERSION}-${ARCH}.dmg"
 rm -f "${DMG_PATH}"
 
 if ! command -v hdiutil >/dev/null 2>&1; then
@@ -174,7 +174,7 @@ fi
 
 echo "==> Creating disk image ${DMG_PATH}"
 hdiutil create \
-  -volname "Calibre-RS ${VERSION}" \
+  -volname "Genesis ${VERSION}" \
   -srcfolder "${DMG_STAGE}" \
   -ov \
   -format UDZO \

@@ -1,7 +1,7 @@
 // SteamPipe Depot Script — macOS Universal (arm64 + x86_64)
-// Contains: Calibre-RS.app
+// Contains: Genesis.app
 // Default Policy: DistributionProfile::NonCommercial (100% free release; allows OmniVoice CC-BY-NC-4.0 with attribution)
-// Opt-in Commercial Toggle: build-steam-depots.sh --commercial-safe / CALIBRE_RS_DISTRIBUTION_PROFILE=commercial
+// Opt-in Commercial Toggle: build-steam-depots.sh --commercial-safe / GENESIS_DISTRIBUTION_PROFILE=commercial
 
 "DepotBuild"
 {

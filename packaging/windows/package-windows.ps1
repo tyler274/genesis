@@ -11,7 +11,7 @@ $ErrorActionPreference = "Stop"
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot = Resolve-Path (Join-Path $ScriptDir "..\..")
 $OutDir = Join-Path $RepoRoot "target\packages"
-$WebDir = Join-Path $RepoRoot "crates\calibre-web\dist"
+$WebDir = Join-Path $RepoRoot "crates\genesis-web\dist"
 $BinDir = Join-Path $RepoRoot "target\$Target\release"
 
 $CargoToml = Get-Content -Raw (Join-Path $RepoRoot "Cargo.toml")
@@ -26,20 +26,20 @@ if (-not $SkipBuild) {
     Push-Location $RepoRoot
     try {
         cargo build --release --locked --target $Target `
-            -p calibre-cli `
-            -p calibre-server `
-            -p calibre-devices
+            -p genesis-cli `
+            -p genesis-server `
+            -p genesis-devices
     } finally {
         Pop-Location
     }
 }
 
 $ExpectedBins = @(
-    "calibredb-rs.exe",
-    "ebook-convert-rs.exe",
-    "audiobook-rs.exe",
-    "calibre-server-rs.exe",
-    "calibre-migrate-rs.exe"
+    "genesis-db.exe",
+    "genesis-convert.exe",
+    "genesis-audiobook.exe",
+    "genesis-server.exe",
+    "genesis-migrate.exe"
 )
 foreach ($bin in $ExpectedBins) {
     $binPath = Join-Path $BinDir $bin
@@ -49,7 +49,7 @@ foreach ($bin in $ExpectedBins) {
 }
 
 if (-not (Test-Path (Join-Path $WebDir "index.html"))) {
-    throw "Missing calibre-web dist at $WebDir"
+    throw "Missing genesis-web dist at $WebDir"
 }
 
 $Forbidden = Get-ChildItem -Path $WebDir -Recurse -File -Include *.epub,*.mobi,*.azw,*.azw3,*.pdf,*.m4b
@@ -61,9 +61,9 @@ New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 
 if (-not $SkipMsi) {
     if (Get-Command wix -ErrorAction SilentlyContinue) {
-        $MsiOut = Join-Path $OutDir "calibre-rs-$Version-x64.msi"
+        $MsiOut = Join-Path $OutDir "genesis-$Version-x64.msi"
         Write-Host "==> Building MSI installer: $MsiOut"
-        wix build (Join-Path $ScriptDir "calibre-rs.wxs") `
+        wix build (Join-Path $ScriptDir "genesis.wxs") `
             -arch x64 `
             -bindpath "bin=$BinDir" `
             -bindpath "web=$WebDir" `
@@ -77,10 +77,10 @@ if (-not $SkipMsi) {
 
 if (-not $SkipNsis) {
     if (Get-Command makensis -ErrorAction SilentlyContinue) {
-        $ExeOut = Join-Path $OutDir "calibre-rs-$Version-x64-setup.exe"
+        $ExeOut = Join-Path $OutDir "genesis-$Version-x64-setup.exe"
         Write-Host "==> Building NSIS installer: $ExeOut"
         makensis "/DVERSION=$Version" "/DBIN_DIR=$BinDir" "/DWEB_DIR=$WebDir" "/DOUT_FILE=$ExeOut" `
-            (Join-Path $ScriptDir "calibre-rs.nsi")
+            (Join-Path $ScriptDir "genesis.nsi")
         (Get-FileHash -Algorithm SHA256 $ExeOut).Hash.ToLower() + "  " + (Split-Path -Leaf $ExeOut) |
             Set-Content -Encoding ASCII "$ExeOut.sha256"
     } else {

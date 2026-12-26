@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build a Debian/Ubuntu .deb package for calibre-rs using POSIX ar/tar/gzip.
-# Produces: target/packages/calibre-rs_<version>_<arch>.deb
+# Build a Debian/Ubuntu .deb package for Genesis using POSIX ar/tar/gzip.
+# Produces: target/packages/genesis_<version>_<arch>.deb
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
@@ -10,7 +10,7 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 SKIP_BUILD=0
 CARGO_OFFLINE_FLAG="--offline"
 ARCH="${DEB_ARCH:-amd64}"
-MAINTAINER="${DEB_MAINTAINER:-calibre-rs maintainers <maintainers@dabney.moe>}"
+MAINTAINER="${DEB_MAINTAINER:-Genesis maintainers <maintainers@dabney.moe>}"
 RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-}"
 
 for arg in "$@"; do
@@ -47,11 +47,11 @@ if [ -z "${VERSION}" ]; then
 fi
 
 BINS=(
-  calibredb-rs
-  ebook-convert-rs
-  audiobook-rs
-  calibre-server-rs
-  calibre-migrate-rs
+  genesis-db
+  genesis-convert
+  genesis-audiobook
+  genesis-server
+  genesis-migrate
 )
 
 run_cargo() {
@@ -63,16 +63,16 @@ run_cargo() {
 }
 
 if [ "${SKIP_BUILD}" -eq 0 ]; then
-  echo "==> Building release binaries (calibre-cli, calibre-server, calibre-devices)"
+  echo "==> Building release binaries (genesis-cli, genesis-server, genesis-devices)"
   # shellcheck disable=SC2086
   (cd "${REPO_ROOT}" && run_cargo build --release ${CARGO_OFFLINE_FLAG} \
-    -p calibre-cli \
-    -p calibre-server \
-    -p calibre-devices)
+    -p genesis-cli \
+    -p genesis-server \
+    -p genesis-devices)
 fi
 
 OUT_DIR="${REPO_ROOT}/target/packages"
-WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/calibre-rs-deb.XXXXXX")"
+WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/genesis-deb.XXXXXX")"
 trap 'rm -rf "${WORK_DIR}"' EXIT
 
 STAGE_DATA="${WORK_DIR}/data"
@@ -80,7 +80,7 @@ STAGE_CTRL="${WORK_DIR}/control"
 mkdir -p \
   "${OUT_DIR}" \
   "${STAGE_DATA}/usr/bin" \
-  "${STAGE_DATA}/usr/share/calibre-rs/web" \
+  "${STAGE_DATA}/usr/share/genesis/web" \
   "${STAGE_DATA}/usr/share/applications" \
   "${STAGE_DATA}/usr/share/metainfo" \
   "${STAGE_DATA}/lib/systemd/system" \
@@ -96,23 +96,23 @@ for bin in "${BINS[@]}"; do
   install -m 0755 "${SRC_BIN}" "${STAGE_DATA}/usr/bin/${bin}"
 done
 
-WEB_DIST="${REPO_ROOT}/crates/calibre-web/dist"
+WEB_DIST="${REPO_ROOT}/crates/genesis-web/dist"
 if [ ! -f "${WEB_DIST}/index.html" ]; then
   echo "ERROR: web dist missing at ${WEB_DIST}/index.html" >&2
   exit 1
 fi
-cp -a "${WEB_DIST}/." "${STAGE_DATA}/usr/share/calibre-rs/web/"
-find "${STAGE_DATA}/usr/share/calibre-rs/web" -type f -exec chmod 0644 {} +
+cp -a "${WEB_DIST}/." "${STAGE_DATA}/usr/share/genesis/web/"
+find "${STAGE_DATA}/usr/share/genesis/web" -type f -exec chmod 0644 {} +
 
 install -m 0644 \
-  "${REPO_ROOT}/packaging/flatpak/moe.dabney.calibrers.desktop" \
-  "${STAGE_DATA}/usr/share/applications/moe.dabney.calibrers.desktop"
+  "${REPO_ROOT}/packaging/flatpak/moe.dabney.genesis.desktop" \
+  "${STAGE_DATA}/usr/share/applications/moe.dabney.genesis.desktop"
 install -m 0644 \
-  "${REPO_ROOT}/packaging/flatpak/moe.dabney.calibrers.metainfo.xml" \
-  "${STAGE_DATA}/usr/share/metainfo/moe.dabney.calibrers.metainfo.xml"
+  "${REPO_ROOT}/packaging/flatpak/moe.dabney.genesis.metainfo.xml" \
+  "${STAGE_DATA}/usr/share/metainfo/moe.dabney.genesis.metainfo.xml"
 install -m 0644 \
-  "${SCRIPT_DIR}/calibre-rs.service" \
-  "${STAGE_DATA}/lib/systemd/system/calibre-rs.service"
+  "${SCRIPT_DIR}/genesis.service" \
+  "${STAGE_DATA}/lib/systemd/system/genesis.service"
 
 # Guard against bundling any book/audiobook fixtures
 FORBIDDEN="$(find "${STAGE_DATA}" -type f \( \
@@ -128,7 +128,7 @@ fi
 INSTALLED_SIZE="$(du -sk "${STAGE_DATA}" | awk '{print $1}')"
 
 cat > "${STAGE_CTRL}/control" <<EOF
-Package: calibre-rs
+Package: genesis
 Version: ${VERSION}
 Section: utils
 Priority: optional
@@ -139,8 +139,8 @@ Depends: libc6 (>= 2.31), libgcc-s1 | libgcc1
 Recommends: ffmpeg, ca-certificates
 Homepage: https://github.com/tyler274/genesis
 Description: Pure-Rust e-book library, OPDS server, and AI audiobook studio
- Complete calibre-rs suite including calibredb-rs, ebook-convert-rs,
- audiobook-rs, calibre-server-rs (with WASM web SPA), and calibre-migrate-rs.
+ Complete Genesis: As I've Written suite including genesis-db, genesis-convert,
+ genesis-audiobook, genesis-server (with WASM web SPA), and genesis-migrate.
  Supports OPDS 1.2/2.0, authenticated SeaORM sync, synchronized read-along
  playback, and hardened systemd deployment.
 EOF
@@ -161,7 +161,7 @@ tar --owner=0 --group=0 --numeric-owner --sort=name \
 tar --owner=0 --group=0 --numeric-owner --sort=name \
   -C "${STAGE_DATA}" -cf - . | gzip -9n > "${WORK_DIR}/data.tar.gz"
 
-DEB_PATH="${OUT_DIR}/calibre-rs_${VERSION}_${ARCH}.deb"
+DEB_PATH="${OUT_DIR}/genesis_${VERSION}_${ARCH}.deb"
 rm -f "${DEB_PATH}"
 
 (

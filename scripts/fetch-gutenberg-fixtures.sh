@@ -55,7 +55,7 @@ download_with_fallback() {
   local tmp="${dest}.part"
   rm -f "$tmp"
 
-  local ua="calibre-rs-ci/0.1 (+https://github.com/calibre-rs)"
+  local ua="genesis-ci/0.1 (+https://github.com/tyler274/genesis)"
   for candidate in "$url1" "$url2"; do
     [[ -z "$candidate" ]] && continue
     echo "  GET $candidate"

@@ -11,7 +11,7 @@ set -euo pipefail
 #     - Requires distribution-policy.json set to non_commercial (allow_non_commercial=true)
 #     - Permits CC-BY-NC-4.0 / OmniVoice references with attribution
 #
-#   --commercial-safe (or CALIBRE_RS_DISTRIBUTION_PROFILE=commercial):
+#   --commercial-safe (or GENESIS_DISTRIBUTION_PROFILE=commercial, legacy CALIBRE_RS_DISTRIBUTION_PROFILE=commercial):
 #     - All checks above, PLUS fail-closed commercial exclusion:
 #     - Blocks ANY OmniVoice / k2-fsa / CC-BY-NC filename
 #     - Blocks ANY staged text file referencing CC-BY-NC / OmniVoice / k2-fsa
@@ -24,7 +24,8 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 STAGE_DIR="${REPO_ROOT}/target/steam-stage"
 COMMERCIAL_SAFE=0
 
-if [ "${CALIBRE_RS_DISTRIBUTION_PROFILE:-non_commercial}" = "commercial" ] || [ "${CALIBRE_RS_COMMERCIAL_SAFE:-0}" = "1" ]; then
+if [ "${GENESIS_DISTRIBUTION_PROFILE:-${CALIBRE_RS_DISTRIBUTION_PROFILE:-non_commercial}}" = "commercial" ] \
+  || [ "${GENESIS_COMMERCIAL_SAFE:-${CALIBRE_RS_COMMERCIAL_SAFE:-0}}" = "1" ]; then
   COMMERCIAL_SAFE=1
 fi
 
@@ -183,8 +184,8 @@ else
     fail "Linux Steam launcher is not executable: linux_x64/launch-steam-linux.sh"
   fi
   if [ "${COMMERCIAL_SAFE}" -eq 1 ]; then
-    if ! grep -q 'PROFILE="${CALIBRE_RS_DISTRIBUTION_PROFILE:-commercial}"' "${LAUNCHER}" \
-       && ! grep -q 'CALIBRE_RS_DISTRIBUTION_PROFILE="commercial"' "${LAUNCHER}"; then
+    if ! grep -qE 'GENESIS_DISTRIBUTION_PROFILE="commercial"|CALIBRE_RS_DISTRIBUTION_PROFILE="commercial"' "${LAUNCHER}" \
+       && ! grep -qE 'PROFILE="\$\{(GENESIS|CALIBRE_RS)_DISTRIBUTION_PROFILE:-commercial\}"' "${LAUNCHER}"; then
       fail "Linux Steam launcher does not default to commercial in --commercial-safe mode"
     fi
   fi

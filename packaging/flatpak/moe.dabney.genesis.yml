@@ -1,0 +1,40 @@
+id: moe.dabney.genesis
+runtime: org.gnome.Platform
+runtime-version: '47'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: genesis-server
+
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --socket=pulseaudio
+  - --device=dri
+  - --filesystem=xdg-documents/Calibre:create
+  - --filesystem=xdg-download:ro
+
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/genesis/cargo
+
+modules:
+  - name: genesis
+    buildsystem: simple
+    build-commands:
+      - cargo build --release --offline -p genesis-cli -p genesis-server -p genesis-devices
+      - install -Dm755 target/release/genesis-db /app/bin/genesis-db
+      - install -Dm755 target/release/genesis-convert /app/bin/genesis-convert
+      - install -Dm755 target/release/genesis-audiobook /app/bin/genesis-audiobook
+      - install -Dm755 target/release/genesis-server /app/bin/genesis-server
+      - install -Dm755 target/release/genesis-migrate /app/bin/genesis-migrate
+      - mkdir -p /app/share/genesis/web
+      - cp -r crates/genesis-web/dist/. /app/share/genesis/web/
+      - install -Dm644 packaging/flatpak/moe.dabney.genesis.desktop /app/share/applications/moe.dabney.genesis.desktop
+      - install -Dm644 packaging/flatpak/moe.dabney.genesis.metainfo.xml /app/share/metainfo/moe.dabney.genesis.metainfo.xml
+    sources:
+      - type: dir
+        path: ../..

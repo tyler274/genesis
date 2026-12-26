@@ -1,0 +1,32 @@
+#!/sbin/openrc-run
+# OpenRC service script for genesis-server (Alpine Linux)
+
+name="genesis"
+description="Genesis OPDS, Sync, and Audiobook Studio Server"
+
+: "${GENESIS_SERVER_HOST:=127.0.0.1}"
+: "${GENESIS_SERVER_PORT:=8080}"
+: "${GENESIS_LIBRARY:=/var/lib/genesis/library}"
+: "${GENESIS_STATE_DIR:=/var/lib/genesis/state}"
+: "${GENESIS_WEB_DIR:=/usr/share/genesis/web}"
+: "${GENESIS_USER:=genesis}"
+: "${GENESIS_GROUP:=genesis}"
+
+command="/usr/bin/genesis-server"
+command_args="--host ${GENESIS_SERVER_HOST} --port ${GENESIS_SERVER_PORT} --library ${GENESIS_LIBRARY} --state-dir ${GENESIS_STATE_DIR} --web-dir ${GENESIS_WEB_DIR} --auth-required"
+command_user="${GENESIS_USER}:${GENESIS_GROUP}"
+command_background="yes"
+pidfile="/run/${RC_SVCNAME}.pid"
+output_log="/var/log/${RC_SVCNAME}.log"
+error_log="/var/log/${RC_SVCNAME}.err"
+
+depend() {
+	need net
+	after firewall
+}
+
+start_pre() {
+	checkpath -d -m 0750 -o "${command_user}" "${GENESIS_LIBRARY}"
+	checkpath -d -m 0750 -o "${command_user}" "${GENESIS_STATE_DIR}"
+	checkpath -f -m 0640 -o "${command_user}" "${output_log}" "${error_log}"
+}

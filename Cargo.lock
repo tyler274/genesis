@@ -768,205 +768,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
-name = "calibre-cli"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "axum",
- "base64 0.22.1",
- "calibre-db",
- "calibre-devices",
- "calibre-formats",
- "calibre-i18n",
- "calibre-reader",
- "calibre-server",
- "calibre-studio",
- "clap",
- "sea-orm",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "voicebox-core",
- "voicebox-engines",
-]
-
-[[package]]
-name = "calibre-db"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "libsqlite3-sys",
- "regex",
- "sea-orm",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "thiserror 2.0.24",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "calibre-devices"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "axum",
- "calibre-db",
- "calibre-reader",
- "chrono",
- "clap",
- "flate2",
- "reqwest",
- "sea-orm",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "thiserror 2.0.24",
- "tokio",
- "uuid",
- "zip 2.6.1",
-]
-
-[[package]]
-name = "calibre-formats"
-version = "0.1.0"
-dependencies = [
- "encoding_rs",
- "flate2",
- "pulldown-cmark",
- "regex",
- "roxmltree",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "thiserror 2.0.24",
- "zip 2.6.1",
-]
-
-[[package]]
-name = "calibre-i18n"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "reqwest",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.24",
- "tokio",
-]
-
-[[package]]
-name = "calibre-plugins"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.24",
- "wasmtime",
-]
-
-[[package]]
-name = "calibre-reader"
-version = "0.1.0"
-dependencies = [
- "calibre-formats",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "thiserror 2.0.24",
-]
-
-[[package]]
-name = "calibre-server"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "argon2",
- "async-trait",
- "axum",
- "base64 0.22.1",
- "calibre-db",
- "calibre-devices",
- "calibre-formats",
- "calibre-i18n",
- "calibre-reader",
- "calibre-studio",
- "chrono",
- "clap",
- "cookie",
- "futures-util",
- "hex",
- "http",
- "http-body-util",
- "image",
- "jsonwebtoken",
- "percent-encoding",
- "rand",
- "roxmltree",
- "sea-orm",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "thiserror 2.0.24",
- "tokio",
- "tokio-stream",
- "tokio-util",
- "tower",
- "tower-http",
- "uuid",
- "voicebox-core",
- "voicebox-engines",
-]
-
-[[package]]
-name = "calibre-studio"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "calibre-formats",
- "chrono",
- "image",
- "reqwest",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "thiserror 2.0.24",
- "tokio",
- "voicebox-core",
- "voicebox-engines",
-]
-
-[[package]]
-name = "calibre-ui"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "calibre-db",
- "calibre-formats",
- "calibre-reader",
- "chrono",
- "eframe",
- "egui",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "voicebox-core",
- "voicebox-engines",
-]
-
-[[package]]
 name = "calloop"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2484,6 +2285,205 @@ checksum = "85649ca51fd72272d7821adaf274ad91c288277713d9c18820d8499a7ff69e9a"
 dependencies = [
  "typenum",
  "version_check",
+]
+
+[[package]]
+name = "genesis-cli"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.22.1",
+ "clap",
+ "genesis-db",
+ "genesis-devices",
+ "genesis-formats",
+ "genesis-i18n",
+ "genesis-reader",
+ "genesis-server",
+ "genesis-studio",
+ "sea-orm",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "voicebox-core",
+ "voicebox-engines",
+]
+
+[[package]]
+name = "genesis-db"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "libsqlite3-sys",
+ "regex",
+ "sea-orm",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.24",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "genesis-devices"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "axum",
+ "chrono",
+ "clap",
+ "flate2",
+ "genesis-db",
+ "genesis-reader",
+ "reqwest",
+ "sea-orm",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.24",
+ "tokio",
+ "uuid",
+ "zip 2.6.1",
+]
+
+[[package]]
+name = "genesis-formats"
+version = "0.1.0"
+dependencies = [
+ "encoding_rs",
+ "flate2",
+ "pulldown-cmark",
+ "regex",
+ "roxmltree",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.24",
+ "zip 2.6.1",
+]
+
+[[package]]
+name = "genesis-i18n"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.24",
+ "tokio",
+]
+
+[[package]]
+name = "genesis-plugins"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.24",
+ "wasmtime",
+]
+
+[[package]]
+name = "genesis-reader"
+version = "0.1.0"
+dependencies = [
+ "genesis-formats",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.24",
+]
+
+[[package]]
+name = "genesis-server"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "argon2",
+ "async-trait",
+ "axum",
+ "base64 0.22.1",
+ "chrono",
+ "clap",
+ "cookie",
+ "futures-util",
+ "genesis-db",
+ "genesis-devices",
+ "genesis-formats",
+ "genesis-i18n",
+ "genesis-reader",
+ "genesis-studio",
+ "hex",
+ "http",
+ "http-body-util",
+ "image",
+ "jsonwebtoken",
+ "percent-encoding",
+ "rand",
+ "roxmltree",
+ "sea-orm",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.24",
+ "tokio",
+ "tokio-stream",
+ "tokio-util",
+ "tower",
+ "tower-http",
+ "uuid",
+ "voicebox-core",
+ "voicebox-engines",
+]
+
+[[package]]
+name = "genesis-studio"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "genesis-formats",
+ "image",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.24",
+ "tokio",
+ "voicebox-core",
+ "voicebox-engines",
+]
+
+[[package]]
+name = "genesis-ui"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "eframe",
+ "egui",
+ "genesis-db",
+ "genesis-formats",
+ "genesis-reader",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "voicebox-core",
+ "voicebox-engines",
 ]
 
 [[package]]

@@ -98,15 +98,15 @@ jobs:
         shell: bash
         env:
           RUSTFLAGS: "-D warnings -A linker_messages"
-        run: cargo test -p calibre-cli --test e2e_full_journey --locked -- --nocapture
+        run: cargo test -p genesis-cli --test e2e_full_journey --locked -- --nocapture
 
-      - name: Verify calibre-migrate-rs CLI help
+      - name: Verify genesis-migrate CLI help
         shell: bash
-        run: cargo run -p calibre-devices --bin calibre-migrate-rs --locked -- --help
+        run: cargo run -p genesis-devices --bin genesis-migrate --locked -- --help
 
-      - name: Verify calibre-steam crate tests
+      - name: Verify genesis-steam crate tests
         shell: bash
-        run: cargo test --manifest-path crates/calibre-steam/Cargo.toml --locked
+        run: cargo test --manifest-path crates/genesis-steam/Cargo.toml --locked
 
   wasm-and-steam-audit:
     name: WASM Build & Steam Depot Audit (Linux)
@@ -135,28 +135,28 @@ jobs:
         with:
           workspaces: genesis
 
-      - name: Check calibre-studio wasm32-unknown-unknown (no default features)
-        run: cargo check -p calibre-studio --no-default-features --target wasm32-unknown-unknown
+      - name: Check genesis-studio wasm32-unknown-unknown (no default features)
+        run: cargo check -p genesis-studio --no-default-features --target wasm32-unknown-unknown
 
-      - name: Check calibre-web wasm32-unknown-unknown & host tests
+      - name: Check genesis-web wasm32-unknown-unknown & host tests
         run: |
-          cargo check --manifest-path crates/calibre-web/Cargo.toml --target wasm32-unknown-unknown
-          cargo test --manifest-path crates/calibre-web/Cargo.toml
+          cargo check --manifest-path crates/genesis-web/Cargo.toml --target wasm32-unknown-unknown
+          cargo test --manifest-path crates/genesis-web/Cargo.toml
 
-      - name: Build calibre-web dist bundle for Steam depot staging
+      - name: Build genesis-web dist bundle for Steam depot staging
         run: |
           cargo install wasm-bindgen-cli --version 0.2.129 --locked || cargo install wasm-bindgen-cli --locked
-          cargo build --manifest-path crates/calibre-web/Cargo.toml --release --target wasm32-unknown-unknown
-          mkdir -p crates/calibre-web/dist/brand
-          wasm-bindgen --target web --out-dir crates/calibre-web/dist --no-typescript crates/calibre-web/target/wasm32-unknown-unknown/release/calibre_web.wasm
-          cp -f crates/calibre-web/index.html crates/calibre-web/assets/manifest.webmanifest crates/calibre-web/dist/
-          cp -f crates/calibre-web/assets/*.css crates/calibre-web/dist/
-          cp -f crates/calibre-web/assets/brand/*.png crates/calibre-web/dist/brand/
+          cargo build --manifest-path crates/genesis-web/Cargo.toml --release --target wasm32-unknown-unknown
+          mkdir -p crates/genesis-web/dist/brand
+          wasm-bindgen --target web --out-dir crates/genesis-web/dist --no-typescript crates/genesis-web/target/wasm32-unknown-unknown/release/genesis_web.wasm
+          cp -f crates/genesis-web/index.html crates/genesis-web/assets/manifest.webmanifest crates/genesis-web/dist/
+          cp -f crates/genesis-web/assets/*.css crates/genesis-web/dist/
+          cp -f crates/genesis-web/assets/brand/*.png crates/genesis-web/dist/brand/
 
       - name: Stage & audit Steam depots (non_commercial + commercial-safe)
         run: |
           chmod +x packaging/steam/*.sh
-          cargo build --release -p calibre-cli -p calibre-server -p calibre-devices
+          cargo build --release -p genesis-cli -p genesis-server -p genesis-devices
           packaging/steam/build-steam-depots.sh --stage-dir target/steam-stage-nc
           packaging/steam/audit-steam-licenses.sh --stage-dir target/steam-stage-nc
           packaging/steam/build-steam-depots.sh --stage-dir target/steam-stage-comm --commercial-safe

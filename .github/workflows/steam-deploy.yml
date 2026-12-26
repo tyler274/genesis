@@ -32,6 +32,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  GENESIS_DISTRIBUTION_PROFILE: ${{ inputs.commercial_safe && 'commercial' || 'non_commercial' }}
   CALIBRE_RS_DISTRIBUTION_PROFILE: ${{ inputs.commercial_safe && 'commercial' || 'non_commercial' }}
 
 defaults:
@@ -66,12 +67,12 @@ jobs:
         with:
           workspaces: genesis
 
-      - name: Test calibre-steam crate (policy, Cloud sync, Gamepad)
-        run: cargo test --manifest-path crates/calibre-steam/Cargo.toml
+      - name: Test genesis-steam crate (policy, Cloud sync, Gamepad)
+        run: cargo test --manifest-path crates/genesis-steam/Cargo.toml
 
       - name: Build Linux release binaries
         run: |
-          cargo build --release -p calibre-cli -p calibre-server
+          cargo build --release -p genesis-cli -p genesis-server
 
       - name: Validate Steam packaging shell scripts
         run: bash -n packaging/steam/*.sh

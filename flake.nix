@@ -1,5 +1,5 @@
 {
-  description = "Genesis: As I've Written (calibre-rs) — pure-Rust e-book library, OPDS server, reader, audiobook studio, and full-DB backups";
+  description = "Genesis: As I've Written — pure-Rust e-book library, OPDS server, reader, audiobook studio, and full-DB backups";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -33,7 +33,7 @@
             cargo = rustToolchain;
             rustc = rustToolchain;
           };
-          webDist = ./crates/calibre-web/dist;
+          webDist = ./crates/genesis-web/dist;
 
           commonBuildInputs = with pkgs; [
             openssl
@@ -43,79 +43,79 @@
             pkg-config
           ];
 
-          calibre-cli = rustPlatform.buildRustPackage {
-            pname = "calibre-cli";
+          genesis-cli = rustPlatform.buildRustPackage {
+            pname = "genesis-cli";
             inherit version;
             src = self;
             cargoLock.lockFile = ./Cargo.lock;
             cargoBuildFlags = [
-              "--package" "calibre-cli"
-              "--package" "calibre-devices"
+              "--package" "genesis-cli"
+              "--package" "genesis-devices"
             ];
             nativeBuildInputs = commonNativeBuildInputs;
             buildInputs = commonBuildInputs;
             doCheck = false;
             meta = with pkgs.lib; {
-              description = "Pure-Rust Calibre CLI tools (calibredb-rs, ebook-convert-rs, audiobook-rs, calibre-migrate-rs)";
+              description = "Pure-Rust Genesis CLI tools (genesis-db, genesis-convert, genesis-audiobook, genesis-migrate)";
               homepage = "https://github.com/tyler274/genesis";
               license = licenses.gpl3Plus;
-              mainProgram = "calibredb-rs";
+              mainProgram = "genesis-db";
               platforms = platforms.linux;
             };
           };
 
-          calibre-server = rustPlatform.buildRustPackage {
-            pname = "calibre-server";
+          genesis-server = rustPlatform.buildRustPackage {
+            pname = "genesis-server";
             inherit version;
             src = self;
             cargoLock.lockFile = ./Cargo.lock;
-            cargoBuildFlags = [ "--package" "calibre-server" ];
+            cargoBuildFlags = [ "--package" "genesis-server" ];
             nativeBuildInputs = commonNativeBuildInputs;
             buildInputs = commonBuildInputs;
             doCheck = false;
             postInstall = ''
               if [ -d ${webDist} ]; then
-                mkdir -p "$out/share/calibre-rs/web"
-                cp -r ${webDist}/. "$out/share/calibre-rs/web/"
+                mkdir -p "$out/share/genesis/web"
+                cp -r ${webDist}/. "$out/share/genesis/web/"
               fi
             '';
             meta = with pkgs.lib; {
               description = "Authenticated OPDS 1.2/2.0 content server, SeaORM sync, and audiobook studio API";
               homepage = "https://github.com/tyler274/genesis";
               license = licenses.gpl3Plus;
-              mainProgram = "calibre-server-rs";
+              mainProgram = "genesis-server";
               platforms = platforms.linux;
             };
           };
 
-          calibre-rs = pkgs.symlinkJoin {
-            name = "calibre-rs-${version}";
+          genesis = pkgs.symlinkJoin {
+            name = "genesis-${version}";
             paths = [
-              calibre-cli
-              calibre-server
+              genesis-cli
+              genesis-server
             ];
             postBuild = ''
-              install -Dm644 ${./packaging/flatpak/moe.dabney.calibrers.desktop} \
-                "$out/share/applications/moe.dabney.calibrers.desktop"
-              install -Dm644 ${./packaging/flatpak/moe.dabney.calibrers.metainfo.xml} \
-                "$out/share/metainfo/moe.dabney.calibrers.metainfo.xml"
-              if [ -f ${./apps/calibre-tauri/src-tauri/icons/128x128.png} ]; then
-                install -Dm644 ${./apps/calibre-tauri/src-tauri/icons/128x128.png} \
-                  "$out/share/icons/hicolor/128x128/apps/moe.dabney.calibrers.png"
+              install -Dm644 ${./packaging/flatpak/moe.dabney.genesis.desktop} \
+                "$out/share/applications/moe.dabney.genesis.desktop"
+              install -Dm644 ${./packaging/flatpak/moe.dabney.genesis.metainfo.xml} \
+                "$out/share/metainfo/moe.dabney.genesis.metainfo.xml"
+              if [ -f ${./apps/genesis-tauri/src-tauri/icons/128x128.png} ]; then
+                install -Dm644 ${./apps/genesis-tauri/src-tauri/icons/128x128.png} \
+                  "$out/share/icons/hicolor/128x128/apps/moe.dabney.genesis.png"
               fi
             '';
             meta = with pkgs.lib; {
-              description = "Complete calibre-rs suite (CLI tools, OPDS/Web server, and migration utilities)";
+              description = "Complete Genesis: As I've Written suite (CLI tools, OPDS/Web server, and migration utilities)";
               homepage = "https://github.com/tyler274/genesis";
               license = licenses.gpl3Plus;
-              mainProgram = "calibre-server-rs";
+              mainProgram = "genesis-server";
               platforms = platforms.linux;
             };
           };
         in
         {
-          inherit calibre-cli calibre-server calibre-rs;
-          default = calibre-rs;
+          inherit genesis-cli genesis-server genesis;
+          default = genesis;
         };
 
       mkDevShells = system:
@@ -135,9 +135,9 @@
             extensions = [ "rust-src" ];
           };
           webkitgtk = pkgs.webkitgtk_4_1 or pkgs.webkit2gtk_4_1;
-          # Desktop runtime libraries required by `calibre-tauri` (GTK3, WebKit2GTK 4.1,
+          # Desktop runtime libraries required by `genesis-desktop` (GTK3, WebKit2GTK 4.1,
           # soup3, librsvg, libayatana-appindicator3 for optional system tray, OpenSSL).
-          # Note: `apps/calibre-tauri/src-tauri/build.rs` embeds `-Wl,-rpath,<libdir>` for
+          # Note: `apps/genesis-tauri/src-tauri/build.rs` embeds `-Wl,-rpath,<libdir>` for
           # `libayatana-appindicator` when built inside a Nix shell so launches do not
           # require LD_LIBRARY_PATH; `libappindicator-sys` is also guarded by a runtime
           # `dlopen` probe + `catch_unwind` fallback in `src/lib.rs`.
@@ -152,7 +152,7 @@
         in
         {
           default = pkgs.mkShell {
-            name = "calibre-rs-dev";
+            name = "genesis-dev";
             packages = with pkgs; [
               rustToolchain
               pkg-config
@@ -173,7 +173,7 @@
           };
 
           tauri-desktop = pkgs.mkShell {
-            name = "calibre-rs-tauri-desktop";
+            name = "genesis-tauri-desktop";
             packages = with pkgs; [
               rustToolchain
               pkg-config
@@ -201,7 +201,7 @@
           };
 
           cuda-rtx4090 = pkgs.mkShell {
-            name = "calibre-rs-cuda-rtx4090";
+            name = "genesis-cuda-rtx4090";
             packages = with pkgs; [
               rustToolchain
               pkg-config
@@ -231,7 +231,7 @@
           };
 
           wasm = pkgs.mkShell {
-            name = "calibre-rs-wasm";
+            name = "genesis-wasm";
             packages = with pkgs; [
               wasmToolchain
               wasm-bindgen-cli
@@ -245,7 +245,7 @@
           };
 
           voice-lab = pkgs.mkShell {
-            name = "calibre-rs-voice-lab";
+            name = "genesis-voice-lab";
             packages = with pkgs; [
               python312
               uv
@@ -297,16 +297,16 @@
 
       nixosModule = { config, lib, pkgs, ... }:
         let
-          cfg = config.services.calibre-rs;
+          cfg = config.services.genesis;
           defaultPkg =
             if self.packages ? ${pkgs.stdenv.hostPlatform.system} then
-              self.packages.${pkgs.stdenv.hostPlatform.system}.calibre-server
+              self.packages.${pkgs.stdenv.hostPlatform.system}.genesis-server
             else
               pkgs.hello;
           effectiveWebDir =
-            if cfg.webDir != null then cfg.webDir else "${cfg.package}/share/calibre-rs/web";
+            if cfg.webDir != null then cfg.webDir else "${cfg.package}/share/genesis/web";
           execArgs = [
-            "${cfg.package}/bin/calibre-server-rs"
+            "${cfg.package}/bin/genesis-server"
             "--host" cfg.host
             "--port" (toString cfg.port)
             "--library" (toString cfg.library)
@@ -320,14 +320,14 @@
           ++ cfg.extraArgs;
         in
         {
-          options.services.calibre-rs = {
-            enable = lib.mkEnableOption "calibre-rs OPDS, sync, and audiobook studio server";
+          options.services.genesis = {
+            enable = lib.mkEnableOption "Genesis OPDS, sync, and audiobook studio server";
 
             package = lib.mkOption {
               type = lib.types.package;
               default = defaultPkg;
-              defaultText = lib.literalExpression "pkgs.calibre-server";
-              description = "The calibre-server package providing `calibre-server-rs`.";
+              defaultText = lib.literalExpression "pkgs.genesis-server";
+              description = "The genesis-server package providing `genesis-server`.";
             };
 
             host = lib.mkOption {
@@ -339,18 +339,18 @@
             port = lib.mkOption {
               type = lib.types.port;
               default = 8080;
-              description = "TCP port for `calibre-server-rs` to listen on.";
+              description = "TCP port for `genesis-server` to listen on.";
             };
 
             library = lib.mkOption {
               type = lib.types.path;
-              default = "/var/lib/calibre-rs/library";
-              description = "Path to the Calibre library directory containing `metadata.db`.";
+              default = "/var/lib/genesis/library";
+              description = "Path to the library directory containing `metadata.db`.";
             };
 
             stateDir = lib.mkOption {
               type = lib.types.path;
-              default = "/var/lib/calibre-rs/state";
+              default = "/var/lib/genesis/state";
               description = "Persistent state directory holding `auth.db` and studio job metadata.";
             };
 
@@ -363,7 +363,7 @@
             designBundleDir = lib.mkOption {
               type = lib.types.nullOr lib.types.path;
               default = null;
-              description = "Optional OmniVoice Design voice bundle directory exported as `CALIBRE_RS_DESIGN_DIR`.";
+              description = "Optional OmniVoice Design voice bundle directory exported as `GENESIS_DESIGN_DIR` (and legacy `CALIBRE_RS_DESIGN_DIR`).";
             };
 
             authRequired = lib.mkOption {
@@ -381,32 +381,33 @@
             webDir = lib.mkOption {
               type = lib.types.nullOr lib.types.path;
               default = null;
-              description = "Override directory containing built `calibre-web` SPA assets.";
+              description = "Override directory containing built `genesis-web` SPA assets.";
             };
 
             openFirewall = lib.mkOption {
               type = lib.types.bool;
               default = false;
-              description = "Open `services.calibre-rs.port` in the NixOS firewall.";
+              description = "Open `services.genesis.port` in the NixOS firewall.";
             };
 
             extraArgs = lib.mkOption {
               type = lib.types.listOf lib.types.str;
               default = [ ];
-              description = "Additional CLI arguments appended to `calibre-server-rs`.";
+              description = "Additional CLI arguments appended to `genesis-server`.";
             };
           };
 
           config = lib.mkIf cfg.enable {
             networking.firewall.allowedTCPPorts = lib.mkIf cfg.openFirewall [ cfg.port ];
 
-            systemd.services.calibre-rs = {
-              description = "calibre-rs OPDS, Sync, and Audiobook Studio Server";
+            systemd.services.genesis = {
+              description = "Genesis OPDS, Sync, and Audiobook Studio Server";
               after = [ "network-online.target" ];
               wants = [ "network-online.target" ];
               wantedBy = [ "multi-user.target" ];
 
               environment = lib.optionalAttrs (cfg.designBundleDir != null) {
+                GENESIS_DESIGN_DIR = toString cfg.designBundleDir;
                 CALIBRE_RS_DESIGN_DIR = toString cfg.designBundleDir;
               };
 
@@ -418,7 +419,7 @@
 
                 # Dynamic unprivileged execution
                 DynamicUser = true;
-                StateDirectory = "calibre-rs calibre-rs/state calibre-rs/library";
+                StateDirectory = "genesis genesis/state genesis/library";
                 StateDirectoryMode = "0750";
 
                 # Filesystem & privilege hardening
@@ -458,7 +459,7 @@
     {
       packages.x86_64-linux = mkPackages "x86_64-linux";
       devShells.x86_64-linux = mkDevShells "x86_64-linux";
-      nixosModules.calibre-rs = nixosModule;
+      nixosModules.genesis = nixosModule;
       nixosModules.default = nixosModule;
     };
 }

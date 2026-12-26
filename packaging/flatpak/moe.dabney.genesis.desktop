@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Genesis: As I've Written
+GenericName=E-Book Library & Audiobook Studio
+Comment=Genesis: As I've Written — Pure-Rust e-book library, OPDS server, synchronized read-along player, AI audiobook studio, and single-file full-DB backups
+Exec=genesis-desktop
+TryExec=genesis-desktop
+Icon=moe.dabney.genesis
+StartupWMClass=moe.dabney.genesis
+Terminal=false
+Categories=Office;Publishing;Viewer;AudioVideo;
+Keywords=ebook;epub;comics;manga;opds;audiobook;reader;tts;calibre;
+MimeType=application/epub+zip;application/x-mobipocket-ebook;application/pdf;audio/mp4;
+StartupNotify=true

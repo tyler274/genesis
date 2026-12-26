@@ -1,23 +1,23 @@
-// SteamPipe App Build Script for calibre-rs (100% Free / Non-Commercial Release)
+// SteamPipe App Build Script for Genesis: As I've Written (100% Free / Non-Commercial Release)
 // Render placeholders via `envsubst` before invoking `steamcmd +run_app_build`.
 // Required environment variables (defaults provided in build-steam-depots.sh / steam-deploy.yml):
-//   STEAM_APP_ID                   - Steam AppID (placeholder: 480 for dry-run)
-//   CALIBRE_RS_VERSION             - Release version string (e.g. 0.1.0)
-//   CALIBRE_RS_DISTRIBUTION_PROFILE - non_commercial (default, free release) or commercial (--commercial-safe)
-//   STEAM_BRANCH                   - Logical branch label (e.g. beta, default)
-//   STEAM_SET_LIVE                 - Branch name passed to SetLive (empty to stage without auto-live)
-//   STEAM_PREVIEW                  - 1 for dry-run/preview build, 0 for live upload
-//   STEAM_BUILD_OUTPUT             - Absolute path for steamcmd build logs/output
-//   STEAM_CONTENT_ROOT             - Absolute path to target/steam-stage
-//   STEAM_DEPOT_LINUX_X64          - DepotID for Linux x64 / Steam Deck (sniper)
-//   STEAM_DEPOT_WINDOWS_X64        - DepotID for Windows x64
-//   STEAM_DEPOT_MACOS_UNIVERSAL    - DepotID for macOS Universal
-//   STEAM_DEPOT_SHARED_WEB         - DepotID for shared WASM SPA + notices
+//   STEAM_APP_ID                    - Steam AppID (placeholder: 480 for dry-run)
+//   GENESIS_VERSION                 - Release version string (e.g. 0.1.0)
+//   GENESIS_DISTRIBUTION_PROFILE    - non_commercial (default, free release) or commercial (--commercial-safe)
+//   STEAM_BRANCH                    - Logical branch label (e.g. beta, default)
+//   STEAM_SET_LIVE                  - Branch name passed to SetLive (empty to stage without auto-live)
+//   STEAM_PREVIEW                   - 1 for dry-run/preview build, 0 for live upload
+//   STEAM_BUILD_OUTPUT              - Absolute path for steamcmd build logs/output
+//   STEAM_CONTENT_ROOT              - Absolute path to target/steam-stage
+//   STEAM_DEPOT_LINUX_X64           - DepotID for Linux x64 / Steam Deck (sniper)
+//   STEAM_DEPOT_WINDOWS_X64         - DepotID for Windows x64
+//   STEAM_DEPOT_MACOS_UNIVERSAL     - DepotID for macOS Universal
+//   STEAM_DEPOT_SHARED_WEB          - DepotID for shared WASM SPA + notices
 
 "AppBuild"
 {
 	"AppID" "${STEAM_APP_ID}"
-	"Desc" "calibre-rs ${CALIBRE_RS_VERSION} (${STEAM_BRANCH}) [${CALIBRE_RS_DISTRIBUTION_PROFILE}]"
+	"Desc" "Genesis ${GENESIS_VERSION} (${STEAM_BRANCH}) [${GENESIS_DISTRIBUTION_PROFILE}]"
 	"BuildOutput" "${STEAM_BUILD_OUTPUT}"
 	"ContentRoot" "${STEAM_CONTENT_ROOT}"
 	"SetLive" "${STEAM_SET_LIVE}"

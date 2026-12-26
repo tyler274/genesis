@@ -1,0 +1,35 @@
+name: Genesis
+options:
+  bundleIdPrefix: moe.dabney
+  deploymentTarget:
+    iOS: "16.0"
+settings:
+  base:
+    PRODUCT_BUNDLE_IDENTIFIER: moe.dabney.genesis
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    SWIFT_VERSION: "5.9"
+    OTHER_LDFLAGS:
+      - "-framework"
+      - "Metal"
+      - "-framework"
+      - "AVFoundation"
+      - "-framework"
+      - "AudioToolbox"
+targets:
+  Genesis_iOS:
+    type: application
+    platform: iOS
+    info:
+      path: Info.plist
+    sources:
+      - path: ../android/app/src/main/assets/models/bundle-manifest.json
+        buildPhase: resources
+    settings:
+      base:
+        RUST_FEATURES: "tauri-runtime,mobile-metal"
+        WGPU_BACKEND: "metal"
+        INFOPLIST_KEY_UIBackgroundModes: "audio"
+    dependencies:
+      - sdk: Metal.framework
+      - sdk: AVFoundation.framework
+      - sdk: AudioToolbox.framework

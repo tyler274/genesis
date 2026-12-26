@@ -1,0 +1,23 @@
+[package]
+name = "genesis-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+genesis-db.workspace = true
+genesis-formats.workspace = true
+genesis-reader.workspace = true
+chrono.workspace = true
+eframe = "0.35.0"
+egui = "0.35.0"
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+voicebox-core = { path = "../../../voicebox-rs/crates/voicebox-core" }
+voicebox-engines = { path = "../../../voicebox-rs/crates/voicebox-engines", default-features = false, features = ["cpu"] }
+
+[dev-dependencies]
+tempfile.workspace = true

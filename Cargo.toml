@@ -1,16 +1,16 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/calibre-db",
-    "crates/calibre-formats",
-    "crates/calibre-cli",
-    "crates/calibre-reader",
-    "crates/calibre-ui",
-    "crates/calibre-server",
-    "crates/calibre-devices",
-    "crates/calibre-plugins",
-    "crates/calibre-studio",
-    "crates/calibre-i18n",
+    "crates/genesis-db",
+    "crates/genesis-formats",
+    "crates/genesis-cli",
+    "crates/genesis-reader",
+    "crates/genesis-ui",
+    "crates/genesis-server",
+    "crates/genesis-devices",
+    "crates/genesis-plugins",
+    "crates/genesis-studio",
+    "crates/genesis-i18n",
 ]
 
 [workspace.package]
@@ -34,7 +34,7 @@ tokio = { version = "1.52", features = ["full"] }
 uuid = { version = "1.18", features = ["v4", "serde"] }
 zip = { version = "2.4", default-features = false, features = ["deflate"] }
 
-calibre-db = { path = "crates/calibre-db" }
-calibre-formats = { path = "crates/calibre-formats" }
-calibre-reader = { path = "crates/calibre-reader" }
-calibre-i18n = { path = "crates/calibre-i18n" }
+genesis-db = { path = "crates/genesis-db" }
+genesis-formats = { path = "crates/genesis-formats" }
+genesis-reader = { path = "crates/genesis-reader" }
+genesis-i18n = { path = "crates/genesis-i18n" }
