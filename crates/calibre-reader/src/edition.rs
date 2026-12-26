@@ -93,7 +93,7 @@ impl BookKey {
         let encoded = payload.to_string();
         let mut hasher = Sha256::new();
         hasher.update(encoded.as_bytes());
-        hex_lower(&hasher.finalize())
+        hex_lower(&hasher.finalize())[..24].to_owned()
     }
 }
 

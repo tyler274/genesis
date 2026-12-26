@@ -125,6 +125,19 @@ fn derived_checksum(payload: &DerivedIndexPayload) -> Result<String, RepairError
     Ok(sha256_bytes(canonical.as_bytes()))
 }
 
+fn short_recording_tag(recording_sha256: &str) -> String {
+    let tag: String = recording_sha256
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(24)
+        .collect();
+    if tag.is_empty() {
+        "unknown".to_owned()
+    } else {
+        tag
+    }
+}
+
 /// Durable path of the retained [`ReadAlongBundle`] evidence outside the disposable WAV cache.
 pub fn evidence_path(
     store_root: &Path,
@@ -135,7 +148,7 @@ pub fn evidence_path(
     store_root
         .join(book.folder_id())
         .join("evidence")
-        .join(format!("{edition}-{recording_sha256}.json"))
+        .join(format!("{edition}-{}.json", short_recording_tag(recording_sha256)))
 }
 
 /// Durable path of the derived read-along index rebuilt from verified evidence.
@@ -148,7 +161,7 @@ pub fn index_path(
     store_root
         .join(book.folder_id())
         .join("indexes")
-        .join(format!("{edition}-{recording_sha256}.json"))
+        .join(format!("{edition}-{}.json", short_recording_tag(recording_sha256)))
 }
 
 /// Persists retained [`ReadAlongBundle`] evidence atomically outside the WAV cache.

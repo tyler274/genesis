@@ -177,7 +177,7 @@ pub fn state_dir_for_workspace(profile_dir: &Path, cache_root: &Path) -> PathBuf
     hasher.update(canonical.to_string_lossy().as_bytes());
     state_dir_for_profile(profile_dir)
         .join("workspaces")
-        .join(hex_lower(&hasher.finalize()))
+        .join(&hex_lower(&hasher.finalize())[..24])
 }
 
 /// Writes JSON atomically via temp file in the destination directory, `fsync`,
