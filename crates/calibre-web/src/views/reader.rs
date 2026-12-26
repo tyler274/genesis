@@ -371,6 +371,27 @@ fn load_local_pos(book_id: i64) -> Option<LocalBookPosition> {
     load_storage(&local_pos_storage_key(book_id)).and_then(|raw| parse_local_pos(&raw))
 }
 
+fn resolve_saved_resume_position(
+    local: Option<LocalBookPosition>,
+    progress: Option<&ReadingProgressRecord>,
+) -> Option<LocalBookPosition> {
+    local.or_else(|| {
+        progress.map(|rec| LocalBookPosition {
+            chapter_index: rec.chapter_index,
+            passage_idx: rec.passage_idx,
+            page_index: 0,
+        })
+    })
+}
+
+fn clamp_chapter_index(target: usize, total_chapters: usize) -> usize {
+    target.min(total_chapters.saturating_sub(1))
+}
+
+fn should_try_readalong_first(book: &BookRecordDto) -> bool {
+    book.audio_format().is_some()
+}
+
 fn clamp_lightbox_zoom(zoom: f64) -> f64 {
     if !zoom.is_finite() {
         return 1.0;
@@ -3052,6 +3073,8 @@ pub fn ReaderView() -> impl IntoView {
     let loaded_book_id = RwSignal::new(None::<i64>);
     let error_msg = RwSignal::new(None::<String>);
     let loading = RwSignal::new(true);
+    let content_loading = RwSignal::new(false);
+    let load_generation = RwSignal::new(0u64);
     let active_idx = RwSignal::new(0usize);
     let current_ms = RwSignal::new(0u64);
     let is_playing = RwSignal::new(false);
@@ -3747,6 +3770,9 @@ pub fn ReaderView() -> impl IntoView {
     };
 
     let load_chapter_text = move |id: i64, ch_idx: usize, scroll_top: bool| {
+        let req_gen = load_generation.get_untracked().wrapping_add(1);
+        load_generation.set(req_gen);
+        content_loading.set(true);
         let path = format!("/api/books/{id}/chapters/{ch_idx}");
         let url = untrack(|| state.api_url(&path));
         let token = state.token.get_untracked();
@@ -3754,6 +3780,9 @@ pub fn ReaderView() -> impl IntoView {
         spawn_local(async move {
             match fetch_chapter_content(url, token, use_include_creds).await {
                 Ok(content) => {
+                    if load_generation.try_get_untracked() != Some(req_gen) {
+                        return;
+                    }
                     let ch_num = content.index;
                     let synth = chapter_content_to_bundle(&content);
                     let total_passages = synth.intervals.len();
@@ -3790,6 +3819,7 @@ pub fn ReaderView() -> impl IntoView {
                         pending_restore_pos.set(None);
                         (p_idx, pg)
                     } else {
+                        pending_restore_pos.set(None);
                         (0, 0)
                     };
                     is_text_only.set(true);
@@ -3801,6 +3831,7 @@ pub fn ReaderView() -> impl IntoView {
                     footnote_return_idx.set(None);
                     active_footnote.set(None);
                     error_msg.set(None);
+                    content_loading.set(false);
                     if pending_search_scroll.try_get_untracked() == Some(true) {
                         let _ = pending_search_scroll.try_set(false);
                         let _ = active_search_match_idx.try_set(0);
@@ -3833,6 +3864,10 @@ pub fn ReaderView() -> impl IntoView {
                     }
                 }
                 Err(e) => {
+                    if load_generation.try_get_untracked() != Some(req_gen) {
+                        return;
+                    }
+                    pending_restore_pos.set(None);
                     if is_not_found_error(&e) {
                         is_text_only.set(true);
                         chapter_content.set(None);
@@ -3842,16 +3877,23 @@ pub fn ReaderView() -> impl IntoView {
                     } else {
                         error_msg.set(Some(format!("Could not load chapter {}: {e}", ch_idx + 1)));
                     }
+                    content_loading.set(false);
                 }
             }
         });
     };
 
     let load_readalong = move |id: i64, ed: String| {
+        let req_gen = load_generation.get_untracked().wrapping_add(1);
+        load_generation.set(req_gen);
+        content_loading.set(true);
         let client = state.client();
         spawn_local(async move {
             match client.book_readalong(id, &ed).await {
                 Ok(b) => {
+                    if load_generation.try_get_untracked() != Some(req_gen) {
+                        return;
+                    }
                     let total_passages = b.intervals.len();
                     let cur_prefs = prefs.get_untracked();
                     let cols = effective_spread_columns(
@@ -3887,8 +3929,12 @@ pub fn ReaderView() -> impl IntoView {
                             });
                         }
                     }
+                    content_loading.set(false);
                 }
                 Err(e) if is_not_found_error(&e) => {
+                    if load_generation.try_get_untracked() != Some(req_gen) {
+                        return;
+                    }
                     readalong_missing_book.set(Some(id));
                     is_text_only.set(true);
                     error_msg.set(None);
@@ -3896,10 +3942,14 @@ pub fn ReaderView() -> impl IntoView {
                     load_chapter_text(id, target_ch, false);
                 }
                 Err(e) => {
+                    if load_generation.try_get_untracked() != Some(req_gen) {
+                        return;
+                    }
                     bundle.set(None);
                     error_msg.set(Some(format!(
                         "Unable to load read-along transcript for book #{id}: {e}"
                     )));
+                    content_loading.set(false);
                 }
             }
         });
@@ -3960,15 +4010,21 @@ pub fn ReaderView() -> impl IntoView {
             return;
         }
         if !same_book {
-            let saved_local = load_local_pos(id);
+            let saved_pos = resolve_saved_resume_position(
+                load_local_pos(id),
+                state
+                    .reading_progress
+                    .with_untracked(|m| m.get(&id).cloned())
+                    .as_ref(),
+            );
             state.record_last_opened_book(id);
             let mini_track = state.take_mini_player_for_book(id);
             pending_mini_restore.set(mini_track);
             loaded_book_id.set(Some(id));
             readalong_missing_book.set(None);
             is_text_only.set(false);
-            text_chapter_idx.set(saved_local.map(|p| p.chapter_index).unwrap_or(0));
-            pending_restore_pos.set(saved_local);
+            text_chapter_idx.set(saved_pos.map(|p| p.chapter_index).unwrap_or(0));
+            pending_restore_pos.set(saved_pos);
             pending_restore_last_page.set(false);
             chapter_content.set(None);
             bundle.set(None);
@@ -3990,12 +4046,18 @@ pub fn ReaderView() -> impl IntoView {
             lookup_error.set(None);
             stop_auto_scroll(false);
         }
+        let load_gen = load_generation.get_untracked().wrapping_add(1);
+        load_generation.set(load_gen);
         let client = state.client();
         loading.set(true);
+        content_loading.set(true);
         spawn_local(async move {
             let mut has_server_pos = false;
             match client.get_book(id).await {
                 Ok(b) => {
+                    if load_generation.try_get_untracked() != Some(load_gen) {
+                        return;
+                    }
                     state.mark_online();
                     let uuid = b.sync_uuid();
                     let title = b.title.clone();
@@ -4005,12 +4067,56 @@ pub fn ReaderView() -> impl IntoView {
                     } else {
                         None
                     };
-                    let book_has_audio = b.audio_format().is_some();
+                    let book_has_audio = should_try_readalong_first(&b);
                     state.cache_book_title(b.id, &title);
                     let is_comic = preferred_comic_format(&b).is_some();
                     book.set(Some(b));
                     if is_comic {
                         let _ = loading.try_set(false);
+                        let _ = content_loading.try_set(false);
+                        return;
+                    }
+                    if !book_has_audio {
+                        let _ = is_text_only.try_set(true);
+                        let _ = readalong_missing_book.try_set(Some(id));
+                        refresh_annotations(id);
+                        match client.book_chapters(id).await {
+                            Ok(ch) => {
+                                if load_generation.try_get_untracked() != Some(load_gen) {
+                                    return;
+                                }
+                                if ch.chapters.is_empty() {
+                                    let _ = chapters.try_set(ch.chapters);
+                                    let _ = content_loading.try_set(false);
+                                    let _ = loading.try_set(false);
+                                    return;
+                                }
+                                let target_ch = if let Some(saved) =
+                                    pending_restore_pos.try_get_untracked().flatten()
+                                {
+                                    let clamped =
+                                        clamp_chapter_index(saved.chapter_index, ch.chapters.len());
+                                    let _ = pending_restore_pos.try_set(Some(LocalBookPosition {
+                                        chapter_index: clamped,
+                                        ..saved
+                                    }));
+                                    clamped
+                                } else {
+                                    choose_initial_story_chapter(&ch.chapters)
+                                };
+                                let _ = text_chapter_idx.try_set(target_ch);
+                                let _ = chapters.try_set(ch.chapters);
+                                let _ = loading.try_set(false);
+                                load_chapter_text(id, target_ch, false);
+                            }
+                            Err(_) => {
+                                if load_generation.try_get_untracked() != Some(load_gen) {
+                                    return;
+                                }
+                                let _ = content_loading.try_set(false);
+                                let _ = loading.try_set(false);
+                            }
+                        }
                         return;
                     }
                     let mini_restored = pending_mini_restore.try_get_untracked().flatten();
@@ -4020,7 +4126,7 @@ pub fn ReaderView() -> impl IntoView {
                         let target_ms = (track.current_secs.max(0.0) * 1000.0) as u64;
                         let _ = current_ms.try_set(target_ms);
                         let _ = sync_status.try_set(format!("Resumed @ {}", format_duration_ms(target_ms)));
-                        if book_has_audio && let Some(Some(el)) = audio_ref.try_get_untracked() {
+                        if let Some(Some(el)) = audio_ref.try_get_untracked() {
                             el.set_playback_rate(track.playback_rate);
                             el.set_current_time(track.current_secs.max(0.0));
                             wire_media_session(el.clone(), &title, &author, cover.as_deref());
@@ -4031,41 +4137,57 @@ pub fn ReaderView() -> impl IntoView {
                             }
                         }
                     } else {
-                        if book_has_audio && let Some(el) = audio_ref.get_untracked() {
+                        if let Some(el) = audio_ref.get_untracked() {
                             el.set_playback_rate(prefs.get_untracked().playback_rate);
                             wire_media_session(el, &title, &author, cover.as_deref());
                         }
-                        if let Ok(pos_resp) = client.get_positions(&uuid).await
-                            && let Some(latest) = pos_resp
+                        if let Ok(pos_resp) = client.get_positions(&uuid).await {
+                            if load_generation.try_get_untracked() != Some(load_gen) {
+                                return;
+                            }
+                            if let Some(latest) = pos_resp
                                 .positions
                                 .iter()
                                 .find(|p| p.edition.eq_ignore_ascii_case(&ed))
                                 .or_else(|| pos_resp.positions.first())
-                        {
-                            has_server_pos = true;
-                            let target_ms = latest.offset_ms.max(0) as u64;
-                            current_ms.set(target_ms);
-                            sync_status.set(format!("Resumed @ {}", format_duration_ms(target_ms)));
-                            if book_has_audio && let Some(el) = audio_ref.get_untracked() {
-                                el.set_current_time(target_ms as f64 / 1000.0);
+                            {
+                                has_server_pos = true;
+                                let target_ms = latest.offset_ms.max(0) as u64;
+                                current_ms.set(target_ms);
+                                sync_status.set(format!("Resumed @ {}", format_duration_ms(target_ms)));
+                                if let Some(el) = audio_ref.get_untracked() {
+                                    el.set_current_time(target_ms as f64 / 1000.0);
+                                }
                             }
                         }
                     }
                 }
                 Err(e) => {
+                    if load_generation.try_get_untracked() != Some(load_gen) {
+                        return;
+                    }
                     if is_network_error(&e) {
                         state.mark_offline(e.clone());
                     }
                     error_msg.set(Some(format!("Failed loading book #{id}: {e}")));
                 }
             }
+            if load_generation.try_get_untracked() != Some(load_gen) {
+                return;
+            }
             if let Ok(ch) = client.book_chapters(id).await {
+                if load_generation.try_get_untracked() != Some(load_gen) {
+                    return;
+                }
                 let has_local_pos = pending_restore_pos.try_get_untracked().flatten().is_some();
                 if !has_local_pos && !has_server_pos && !ch.chapters.is_empty() {
                     let smart_ch = choose_initial_story_chapter(&ch.chapters);
                     let _ = text_chapter_idx.try_set(smart_ch);
                 }
                 let _ = chapters.try_set(ch.chapters);
+            }
+            if load_generation.try_get_untracked() != Some(load_gen) {
+                return;
             }
             refresh_annotations(id);
             load_readalong(id, ed);
@@ -4084,7 +4206,11 @@ pub fn ReaderView() -> impl IntoView {
         let ch_title = current_chapter_title.get();
         let is_last_ch = next_chapter_summary.get().is_none() && !chapters.get().is_empty();
         let total_p = total_pages.get().max(1);
-        if loading.get() || bundle.get().is_none() || pending_restore_pos.get_untracked().is_some() {
+        if loading.get()
+            || content_loading.get()
+            || bundle.get().is_none()
+            || pending_restore_pos.get_untracked().is_some()
+        {
             return;
         }
         save_local_pos(
@@ -8041,7 +8167,7 @@ pub fn ReaderView() -> impl IntoView {
                     }
                 >
                     <Show
-                        when=move || !loading.get()
+                        when=move || !loading.get() && !content_loading.get()
                         fallback=move || view! { <p class="muted">"Loading book content…"</p> }
                     >
                         {move || {
@@ -10641,5 +10767,95 @@ mod tests {
         let p2 = compute_page_slices(&long_ch, 2, 18).len();
         let p3 = compute_page_slices(&long_ch, 3, 18).len();
         assert!(p1 > p2 && p2 >= p3);
+    }
+
+    #[test]
+    fn resolve_saved_resume_position_prefers_local_and_falls_back_to_progress() {
+        let local = LocalBookPosition {
+            chapter_index: 3,
+            passage_idx: 12,
+            page_index: 2,
+        };
+        let progress = ReadingProgressRecord {
+            book_id: 7,
+            chapter_index: 5,
+            chapter_title: "Chapter 6".to_string(),
+            passage_idx: 24,
+            percent: 42.0,
+            eta_label: "1h 10m".to_string(),
+            updated_at_ms: 1_700_000_000_000,
+            finished: false,
+        };
+
+        assert_eq!(resolve_saved_resume_position(None, None), None);
+        assert_eq!(
+            resolve_saved_resume_position(Some(local), None),
+            Some(local)
+        );
+        assert_eq!(
+            resolve_saved_resume_position(Some(local), Some(&progress)),
+            Some(local)
+        );
+        assert_eq!(
+            resolve_saved_resume_position(None, Some(&progress)),
+            Some(LocalBookPosition {
+                chapter_index: 5,
+                passage_idx: 24,
+                page_index: 0,
+            })
+        );
+    }
+
+    #[test]
+    fn clamp_chapter_index_handles_empty_and_out_of_bounds() {
+        assert_eq!(clamp_chapter_index(0, 0), 0);
+        assert_eq!(clamp_chapter_index(7, 0), 0);
+        assert_eq!(clamp_chapter_index(0, 1), 0);
+        assert_eq!(clamp_chapter_index(4, 1), 0);
+        assert_eq!(clamp_chapter_index(2, 5), 2);
+        assert_eq!(clamp_chapter_index(5, 5), 4);
+        assert_eq!(clamp_chapter_index(99, 5), 4);
+    }
+
+    #[test]
+    fn should_try_readalong_first_checks_audio_format() {
+        let make_book = |formats: &[&str]| BookRecordDto {
+            id: 1,
+            title: "Sample".to_string(),
+            sort: None,
+            authors: Vec::new(),
+            author_sort: None,
+            tags: Vec::new(),
+            series: None,
+            series_index: 1.0,
+            publisher: None,
+            comments: None,
+            rating: None,
+            languages: Vec::new(),
+            identifiers: std::collections::BTreeMap::new(),
+            custom_columns: std::collections::BTreeMap::new(),
+            formats: formats
+                .iter()
+                .map(|ext| crate::api_types::FormatInfoDto {
+                    format: (*ext).to_string(),
+                    name: format!("sample.{}", ext.to_ascii_lowercase()),
+                    uncompressed_size: 1024,
+                    path: String::new(),
+                })
+                .collect(),
+            path: String::new(),
+            uuid: None,
+            timestamp: None,
+            pubdate: None,
+            last_modified: String::new(),
+            has_cover: false,
+        };
+
+        assert!(!should_try_readalong_first(&make_book(&[])));
+        assert!(!should_try_readalong_first(&make_book(&["EPUB"])));
+        assert!(!should_try_readalong_first(&make_book(&["EPUB", "PDF", "AZW3"])));
+        assert!(should_try_readalong_first(&make_book(&["M4B"])));
+        assert!(should_try_readalong_first(&make_book(&["EPUB", "mp3"])));
+        assert!(should_try_readalong_first(&make_book(&["OPUS"])));
     }
 }

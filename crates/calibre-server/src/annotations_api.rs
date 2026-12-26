@@ -10,7 +10,6 @@ use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use calibre_db::BookRecord;
-use calibre_formats::parse_file;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 
@@ -164,19 +163,15 @@ async fn load_book_chapters(state: &AppState, book: &BookRecord) -> Result<Vec<C
     }
 
     if let Some(safe_path) = chosen {
-        let doc = tokio::task::spawn_blocking(move || parse_file(&safe_path, None))
-            .await
-            .map_err(|e| ApiError::internal(e.to_string()))?
-            .map_err(|e| ApiError::internal(format!("failed to parse format: {e}")))?;
-
-        let chapters = doc
+        let parsed = state.parsed_books.get_or_parse(&safe_path).await?;
+        let chapters = parsed
             .chapters
-            .into_iter()
+            .iter()
             .enumerate()
             .map(|(index, ch)| ChapterText {
                 index,
-                title: ch.title,
-                text: ch.text,
+                title: ch.title.clone(),
+                text: ch.text.clone(),
             })
             .collect();
         return Ok(chapters);

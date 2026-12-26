@@ -23,11 +23,14 @@ pub mod studio_api;
 pub mod trackers_api;
 pub mod voices_api;
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::SeekFrom;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::UNIX_EPOCH;
 
 use anyhow::Result;
 use axum::Json;
@@ -92,6 +95,7 @@ pub struct AppState {
     pub ai: Arc<AiState>,
     pub research: Arc<ResearchState>,
     pub i18n: I18nState,
+    pub parsed_books: Arc<ParsedBookCache>,
 }
 
 impl AppState {
@@ -112,6 +116,7 @@ impl AppState {
             ai: Arc::new(AiState::new(None)),
             research: Arc::new(ResearchState::new()),
             i18n: I18nState::new(),
+            parsed_books: Arc::new(ParsedBookCache::default()),
         }
     }
 
@@ -656,12 +661,12 @@ struct BooksListResponse {
     total: usize,
 }
 
-#[derive(Debug, Serialize)]
-struct ChapterSummary {
-    index: usize,
-    title: String,
-    block_count: usize,
-    char_count: usize,
+#[derive(Debug, Clone, Serialize)]
+pub struct ChapterSummary {
+    pub index: usize,
+    pub title: String,
+    pub block_count: usize,
+    pub char_count: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -671,16 +676,189 @@ struct ChaptersResponse {
     chapters: Vec<ChapterSummary>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-struct ChapterBlockResponse {
-    index: usize,
-    kind: String,
-    text: String,
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChapterBlockResponse {
+    pub index: usize,
+    pub kind: String,
+    pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    html: Option<String>,
-    href: Option<String>,
-    mathml: Option<String>,
-    tex: Option<String>,
+    pub html: Option<String>,
+    pub href: Option<String>,
+    pub mathml: Option<String>,
+    pub tex: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct CachedChapterEntry {
+    pub title: String,
+    pub text: String,
+    pub char_count: usize,
+    pub word_count: usize,
+    pub blocks: Vec<ChapterBlockResponse>,
+}
+
+#[derive(Debug, Clone)]
+pub struct CachedParsedBook {
+    pub summaries: Vec<ChapterSummary>,
+    pub chapters: Vec<CachedChapterEntry>,
+}
+
+type ParsedBookCacheKey = (PathBuf, u64, u128);
+
+/// Maximum number of parsed books kept in the in-memory LRU cache.
+pub const PARSED_BOOK_CACHE_CAPACITY: usize = 8;
+
+/// Bounded LRU cache of parsed book documents with per-path singleflight coalescing.
+pub struct ParsedBookCache {
+    capacity: usize,
+    entries: Mutex<Vec<(ParsedBookCacheKey, Arc<CachedParsedBook>)>>,
+    inflight: Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>,
+    parse_count: AtomicU64,
+}
+
+impl Default for ParsedBookCache {
+    fn default() -> Self {
+        Self::new(PARSED_BOOK_CACHE_CAPACITY)
+    }
+}
+
+impl ParsedBookCache {
+    pub fn new(capacity: usize) -> Self {
+        Self {
+            capacity: capacity.max(1),
+            entries: Mutex::new(Vec::new()),
+            inflight: Mutex::new(HashMap::new()),
+            parse_count: AtomicU64::new(0),
+        }
+    }
+
+    /// Number of times a book has been parsed from disk (cache misses).
+    pub fn parse_count(&self) -> u64 {
+        self.parse_count.load(Ordering::Relaxed)
+    }
+
+    fn get_cached(&self, key: &ParsedBookCacheKey) -> Option<Arc<CachedParsedBook>> {
+        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        let idx = entries.iter().position(|(k, _)| k == key)?;
+        let entry = entries.remove(idx);
+        let value = Arc::clone(&entry.1);
+        entries.push(entry);
+        Some(value)
+    }
+
+    fn insert_cached(&self, key: ParsedBookCacheKey, value: Arc<CachedParsedBook>) {
+        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        // Drop any exact match or stale version for the same path.
+        entries.retain(|(k, _)| k.0 != key.0);
+        while entries.len() >= self.capacity {
+            entries.remove(0);
+        }
+        entries.push((key, value));
+    }
+
+    fn acquire_path_lock(&self, path: &Path) -> Arc<tokio::sync::Mutex<()>> {
+        let mut map = self.inflight.lock().unwrap_or_else(|e| e.into_inner());
+        map.entry(path.to_path_buf())
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone()
+    }
+
+    fn release_path_lock_if_idle(&self, path: &Path, lock: Arc<tokio::sync::Mutex<()>>) {
+        let mut map = self.inflight.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(existing) = map.get(path)
+            && Arc::ptr_eq(existing, &lock)
+            && Arc::strong_count(existing) == 2
+        {
+            map.remove(path);
+        }
+    }
+
+    /// Returns the cached parsed book for `path`, or parses it once under a per-path singleflight lock.
+    pub async fn get_or_parse(&self, path: &Path) -> Result<Arc<CachedParsedBook>, ApiError> {
+        let meta = tokio::fs::metadata(path)
+            .await
+            .map_err(|e| ApiError::internal(format!("failed to read file metadata: {e}")))?;
+        let key = (path.to_path_buf(), meta.len(), file_mtime_nanos(&meta));
+
+        if let Some(cached) = self.get_cached(&key) {
+            return Ok(cached);
+        }
+
+        let path_lock = self.acquire_path_lock(path);
+        let guard = path_lock.lock().await;
+
+        if let Some(cached) = self.get_cached(&key) {
+            drop(guard);
+            self.release_path_lock_if_idle(path, path_lock);
+            return Ok(cached);
+        }
+
+        let parse_path = path.to_path_buf();
+        self.parse_count.fetch_add(1, Ordering::Relaxed);
+        let parse_result = tokio::task::spawn_blocking(move || {
+            let doc = parse_file(&parse_path, None)
+                .map_err(|e| format!("failed to parse format: {e}"))?;
+            let mut summaries = Vec::with_capacity(doc.chapters.len());
+            let mut chapters = Vec::with_capacity(doc.chapters.len());
+            for (index, ch) in doc.chapters.into_iter().enumerate() {
+                let char_count = ch.text.chars().count();
+                let word_count = ch.text.split_whitespace().count();
+                let blocks: Vec<ChapterBlockResponse> =
+                    calibre_formats::coalesce_reader_blocks(&ch.blocks)
+                        .into_iter()
+                        .map(|block| ChapterBlockResponse {
+                            index: block.index,
+                            kind: block.kind.as_str().to_string(),
+                            text: block.text,
+                            html: block.html,
+                            href: block.href,
+                            mathml: block.mathml,
+                            tex: block.tex,
+                        })
+                        .collect();
+                summaries.push(ChapterSummary {
+                    index,
+                    title: ch.title.clone(),
+                    block_count: blocks.len(),
+                    char_count,
+                });
+                chapters.push(CachedChapterEntry {
+                    title: ch.title,
+                    text: ch.text,
+                    char_count,
+                    word_count,
+                    blocks,
+                });
+            }
+            Ok::<_, String>(CachedParsedBook {
+                summaries,
+                chapters,
+            })
+        })
+        .await;
+
+        let parsed = match parse_result {
+            Ok(Ok(book)) => {
+                let arc = Arc::new(book);
+                self.insert_cached(key, Arc::clone(&arc));
+                Ok(arc)
+            }
+            Ok(Err(msg)) => Err(ApiError::internal(msg)),
+            Err(e) => Err(ApiError::internal(e.to_string())),
+        };
+
+        drop(guard);
+        self.release_path_lock_if_idle(path, path_lock);
+        parsed
+    }
+}
+
+fn file_mtime_nanos(meta: &fs::Metadata) -> u128 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0)
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -1162,8 +1340,9 @@ async fn api_get_book(
     Ok(Json(book))
 }
 
-pub(crate) const READABLE_FORMAT_PRIORITY: &[&str] = &[
-    "EPUB", "HTML", "HTM", "XHTML", "TXT", "MD", "FB2", "CBZ", "CBT", "CBR", "CB7",
+pub const READABLE_FORMAT_PRIORITY: &[&str] = &[
+    "EPUB", "AZW3", "MOBI", "PDF", "DOCX", "HTML", "HTM", "XHTML", "TXT", "MD", "FB2", "CBZ",
+    "CBT", "CBR", "CB7",
 ];
 
 fn find_readable_format_path(
@@ -1191,27 +1370,11 @@ async fn api_book_chapters(
     let book = library.get_book(book_id).await?;
 
     if let Some((fmt_name, safe_path)) = find_readable_format_path(library.root(), &book)? {
-        let doc = tokio::task::spawn_blocking(move || parse_file(&safe_path, None))
-            .await
-            .map_err(|e| ApiError::internal(e.to_string()))?
-            .map_err(|e| ApiError::internal(format!("failed to parse format: {e}")))?;
-
-        let chapters = doc
-            .chapters
-            .into_iter()
-            .enumerate()
-            .map(|(index, ch)| ChapterSummary {
-                index,
-                title: ch.title,
-                block_count: calibre_formats::coalesce_reader_blocks(&ch.blocks).len(),
-                char_count: ch.text.chars().count(),
-            })
-            .collect();
-
+        let parsed = state.parsed_books.get_or_parse(&safe_path).await?;
         return Ok(Json(ChaptersResponse {
             book_id,
             format: fmt_name,
-            chapters,
+            chapters: parsed.summaries.clone(),
         }));
     }
 
@@ -1264,41 +1427,23 @@ async fn api_book_chapter_content(
         )));
     };
 
-    let doc = tokio::task::spawn_blocking(move || parse_file(&safe_path, None))
-        .await
-        .map_err(|e| ApiError::internal(e.to_string()))?
-        .map_err(|e| ApiError::internal(format!("failed to parse format: {e}")))?;
+    let parsed = state.parsed_books.get_or_parse(&safe_path).await?;
 
-    let total_chapters = doc.chapters.len();
-    let Some(chapter) = doc.chapters.into_iter().nth(chapter_index) else {
+    let total_chapters = parsed.chapters.len();
+    let Some(chapter) = parsed.chapters.get(chapter_index) else {
         return Err(ApiError::not_found(format!(
             "chapter {chapter_index} not found for book {book_id} (total {total_chapters})"
         )));
     };
 
-    let char_count = chapter.text.chars().count();
-    let word_count = chapter.text.split_whitespace().count();
-    let blocks = calibre_formats::coalesce_reader_blocks(&chapter.blocks)
-        .into_iter()
-        .map(|block| ChapterBlockResponse {
-            index: block.index,
-            kind: block.kind.as_str().to_string(),
-            text: block.text,
-            html: block.html,
-            href: block.href,
-            mathml: block.mathml,
-            tex: block.tex,
-        })
-        .collect();
-
     Ok(Json(ChapterContentResponse {
         book_id,
         index: chapter_index,
-        title: chapter.title,
+        title: chapter.title.clone(),
         total_chapters,
-        word_count,
-        char_count,
-        blocks,
+        word_count: chapter.word_count,
+        char_count: chapter.char_count,
+        blocks: chapter.blocks.clone(),
     }))
 }
 
