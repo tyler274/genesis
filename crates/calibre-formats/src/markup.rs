@@ -119,6 +119,31 @@ impl Element {
         out
     }
 
+    pub fn has_non_whitespace_text(&self) -> bool {
+        self.has_non_ws_inner(0)
+    }
+
+    fn has_non_ws_inner(&self, depth: usize) -> bool {
+        if depth > MAX_HTML_DEPTH {
+            return false;
+        }
+        for child in &self.children {
+            match child {
+                DomNode::Text(t) => {
+                    if !t.trim().is_empty() {
+                        return true;
+                    }
+                }
+                DomNode::Element(el) => {
+                    if el.has_non_ws_inner(depth + 1) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
     fn collect_text(&self, out: &mut String, depth: usize) {
         if depth > MAX_HTML_DEPTH {
             return;
@@ -408,12 +433,28 @@ fn is_void_html_tag(local: &str) -> bool {
 }
 
 fn local_name_of(raw: &str) -> String {
-    raw.rsplit(':').next().unwrap_or(raw).to_ascii_lowercase()
+    let part = raw.rsplit(':').next().unwrap_or(raw);
+    if part.bytes().all(|b| !b.is_ascii_uppercase()) {
+        part.to_string()
+    } else {
+        part.to_ascii_lowercase()
+    }
+}
+
+#[inline]
+fn local_name_str(raw: &str) -> &str {
+    raw.rsplit(':').next().unwrap_or(raw)
 }
 
 /// Parses HTML/XHTML/XML into a synthetic root [`Element`] with zero panics on malformed inputs.
 pub fn parse_markup(input: &str) -> Element {
-    let input = input.replace('\0', "");
+    let owned;
+    let input = if input.as_bytes().contains(&0) {
+        owned = input.replace('\0', "");
+        owned.as_str()
+    } else {
+        input
+    };
     let bytes = input.as_bytes();
     let len = bytes.len();
     let mut pos = 0usize;
@@ -427,60 +468,70 @@ pub fn parse_markup(input: &str) -> Element {
         line: 1,
         raw_xml: String::new(),
     };
-    let mut stack: Vec<(Element, usize)> = vec![(root, 0)];
+    let mut stack: Vec<(Element, usize)> = Vec::with_capacity(16);
+    stack.push((root, 0));
     let mut math_depth: usize = 0;
 
     while pos < len {
         if bytes[pos] != b'<' {
             let start = pos;
-            while pos < len && bytes[pos] != b'<' {
-                if bytes[pos] == b'\n' {
-                    line += 1;
-                }
-                pos += 1;
-            }
-            let text = decode_entities(&input[start..pos]);
+            let rel = bytes[pos..]
+                .iter()
+                .position(|&b| b == b'<')
+                .unwrap_or(len - pos);
+            pos += rel;
+            let slice = &bytes[start..pos];
+            line += slice.iter().filter(|&&b| b == b'\n').count();
+            let raw_text = &input[start..pos];
+            let text = if slice.contains(&b'&') {
+                decode_entities(raw_text)
+            } else {
+                raw_text.to_string()
+            };
             if !text.is_empty()
-                && let Some((top, _)) = stack.last_mut() {
-                    top.children.push(DomNode::Text(text));
-                }
+                && let Some((top, _)) = stack.last_mut()
+            {
+                top.children.push(DomNode::Text(text));
+            }
             continue;
         }
 
-        // Comment: <!-- ... -->
-        if input[pos..].starts_with("<!--") {
-            let end = input[pos + 4..]
-                .find("-->")
-                .map_or(len, |r| pos + 4 + r + 3);
-            line += input[pos..end].bytes().filter(|&b| b == b'\n').count();
-            pos = end;
-            continue;
-        }
-        // CDATA: <![CDATA[ ... ]]>
-        if input[pos..].starts_with("<![CDATA[") {
-            let cstart = pos + 9;
-            let (cend, next_pos) = match input[cstart..].find("]]>") {
-                Some(r) => (cstart + r, cstart + r + 3),
-                None => (len, len),
-            };
-            let text = input[cstart..cend].to_string();
-            line += input[pos..next_pos].bytes().filter(|&b| b == b'\n').count();
-            if let Some((top, _)) = stack.last_mut() {
-                top.children.push(DomNode::Text(text));
+        let next_b = bytes.get(pos + 1).copied();
+        if next_b == Some(b'!') {
+            // Comment: <!-- ... -->
+            if input[pos..].starts_with("<!--") {
+                let end = input[pos + 4..]
+                    .find("-->")
+                    .map_or(len, |r| pos + 4 + r + 3);
+                line += bytes[pos..end].iter().filter(|&&b| b == b'\n').count();
+                pos = end;
+                continue;
             }
-            pos = next_pos;
-            continue;
-        }
-        // Processing instruction <?...?> or declaration <!DOCTYPE ...>
-        if input[pos..].starts_with("<?") {
-            let end = input[pos + 2..].find("?>").map_or(len, |r| pos + 2 + r + 2);
-            line += input[pos..end].bytes().filter(|&b| b == b'\n').count();
+            // CDATA: <![CDATA[ ... ]]>
+            if input[pos..].starts_with("<![CDATA[") {
+                let cstart = pos + 9;
+                let (cend, next_pos) = match input[cstart..].find("]]>") {
+                    Some(r) => (cstart + r, cstart + r + 3),
+                    None => (len, len),
+                };
+                let text = input[cstart..cend].to_string();
+                line += bytes[pos..next_pos].iter().filter(|&&b| b == b'\n').count();
+                if let Some((top, _)) = stack.last_mut() {
+                    top.children.push(DomNode::Text(text));
+                }
+                pos = next_pos;
+                continue;
+            }
+            // Declaration <!DOCTYPE ...>
+            let end = input[pos + 2..].find('>').map_or(len, |r| pos + 2 + r + 1);
+            line += bytes[pos..end].iter().filter(|&&b| b == b'\n').count();
             pos = end;
             continue;
         }
-        if input[pos..].starts_with("<!") {
-            let end = input[pos + 2..].find('>').map_or(len, |r| pos + 2 + r + 1);
-            line += input[pos..end].bytes().filter(|&b| b == b'\n').count();
+        // Processing instruction <?...?>
+        if next_b == Some(b'?') {
+            let end = input[pos + 2..].find("?>").map_or(len, |r| pos + 2 + r + 2);
+            line += bytes[pos..end].iter().filter(|&&b| b == b'\n').count();
             pos = end;
             continue;
         }
@@ -489,13 +540,13 @@ pub fn parse_markup(input: &str) -> Element {
         let tag_line = line;
 
         // Closing tag: </name>
-        if pos + 1 < len && bytes[pos + 1] == b'/' {
+        if next_b == Some(b'/') {
             pos += 2;
             let name_start = pos;
             while pos < len && bytes[pos] != b'>' && !bytes[pos].is_ascii_whitespace() {
                 pos += 1;
             }
-            let close_local = local_name_of(&input[name_start..pos]);
+            let close_local = local_name_str(&input[name_start..pos]);
             while pos < len && bytes[pos] != b'>' {
                 if bytes[pos] == b'\n' {
                     line += 1;
@@ -507,21 +558,22 @@ pub fn parse_markup(input: &str) -> Element {
             }
             if let Some(idx) = stack
                 .iter()
-                .rposition(|(el, _)| el.local_name == close_local)
-                && idx > 0 {
-                    while stack.len() > idx {
-                        let (mut closed, opened_at) = stack.pop().unwrap();
-                        if closed.local_name == "math" {
-                            math_depth = math_depth.saturating_sub(1);
-                            if math_depth == 0 {
-                                closed.raw_xml = input[opened_at..pos].to_string();
-                            }
-                        }
-                        if let Some((parent, _)) = stack.last_mut() {
-                            parent.children.push(DomNode::Element(closed));
+                .rposition(|(el, _)| el.local_name.eq_ignore_ascii_case(close_local))
+                && idx > 0
+            {
+                while stack.len() > idx {
+                    let (mut closed, opened_at) = stack.pop().unwrap();
+                    if closed.local_name == "math" {
+                        math_depth = math_depth.saturating_sub(1);
+                        if math_depth == 0 {
+                            closed.raw_xml = input[opened_at..pos].to_string();
                         }
                     }
+                    if let Some((parent, _)) = stack.last_mut() {
+                        parent.children.push(DomNode::Element(closed));
+                    }
                 }
+            }
             continue;
         }
 
@@ -626,10 +678,11 @@ pub fn parse_markup(input: &str) -> Element {
 
         let is_raw_text = matches!(local.as_str(), "script" | "style");
         let is_void = self_closing || (math_depth == 0 && is_void_html_tag(&local));
+        let is_math = local == "math";
 
         let mut el = Element {
             raw_tag,
-            local_name: local.clone(),
+            local_name: local,
             attrs,
             children: Vec::new(),
             line: tag_line,
@@ -637,7 +690,7 @@ pub fn parse_markup(input: &str) -> Element {
         };
 
         if is_void {
-            if local == "math" {
+            if is_math {
                 el.raw_xml = input[tag_start..pos].to_string();
             }
             if let Some((parent, _)) = stack.last_mut() {
@@ -645,7 +698,7 @@ pub fn parse_markup(input: &str) -> Element {
             }
         } else if is_raw_text {
             // Read verbatim until matching closing tag.
-            let close_pat = format!("</{local}");
+            let close_pat = format!("</{}", el.local_name);
             let body_start = pos;
             let mut scan = pos;
             let mut body_end = len;
@@ -691,7 +744,7 @@ pub fn parse_markup(input: &str) -> Element {
             if stack.len() > MAX_HTML_DEPTH {
                 continue;
             }
-            if local == "math" {
+            if is_math {
                 math_depth += 1;
             }
             stack.push((el, tag_start));
@@ -1063,29 +1116,214 @@ pub fn sanitize_mathml(raw: &str) -> String {
     out
 }
 
+#[inline]
+fn has_class(class_attr: &str, needle: &str) -> bool {
+    !class_attr.is_empty()
+        && class_attr
+            .split_whitespace()
+            .any(|tok| tok.eq_ignore_ascii_case(needle))
+}
+
+#[inline]
+fn has_marker(text: &str) -> bool {
+    for &b in text.as_bytes() {
+        if b >= 0x80 {
+            return MARKER_RE.is_match(text);
+        }
+        if matches!(
+            b,
+            b'=' | b'<' | b'>' | b'^' | b'\\' | b'$' | b'+' | b'_' | b'/' | b'-'
+        ) {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_scene_break_node(node: &Element) -> Option<String> {
+    let mut first_checked = false;
+    for child in &node.children {
+        match child {
+            DomNode::Element(_) => return None,
+            DomNode::Text(t) => {
+                if !first_checked {
+                    let s = t.trim_start();
+                    if s.is_empty() {
+                        continue;
+                    }
+                    first_checked = true;
+                    let b0 = s.as_bytes()[0];
+                    if b0 < 0x80 && b0 != b'*' && b0 != b'#' {
+                        return None;
+                    }
+                    if !matches!(s.chars().next(), Some('*' | '#' | '•' | '⁂' | '❦')) {
+                        return None;
+                    }
+                }
+            }
+        }
+    }
+    if !first_checked {
+        return None;
+    }
+    let text = node.iter_text();
+    let trimmed = text.trim();
+    if !trimmed.is_empty() && SCENE_RE.is_match(trimmed) {
+        Some(trimmed.to_string())
+    } else {
+        None
+    }
+}
+
+fn normalize_ws_fast(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    if !bytes.is_empty() && bytes[0] != b' ' && bytes[bytes.len() - 1] != b' ' {
+        let mut prev_space = false;
+        let mut needs_norm = false;
+        for &b in bytes {
+            if b == b' ' {
+                if prev_space {
+                    needs_norm = true;
+                    break;
+                }
+                prev_space = true;
+            } else if !(0x20..0x80).contains(&b) {
+                if b == b'\t' || b == b'\n' || b == b'\r' || b == b'\x0B' || b == b'\x0C' || b >= 0x80 {
+                    needs_norm = true;
+                    break;
+                }
+                prev_space = false;
+            } else {
+                prev_space = false;
+            }
+        }
+        if !needs_norm {
+            return raw.to_string();
+        }
+    }
+    let mut out = String::with_capacity(raw.len());
+    for word in raw.split_whitespace() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    out
+}
+
+#[derive(Clone, Copy)]
+struct VisitCtx<'a> {
+    kind: BlockKind,
+    location: &'a str,
+    href: &'a str,
+    language: &'a str,
+    emphasis: bool,
+    strong: bool,
+}
+
+impl<'a> VisitCtx<'a> {
+    fn to_block(self) -> Block {
+        let mut b = Block::new("", self.kind, self.location, "");
+        b.href = self.href.to_string();
+        b.language = self.language.to_string();
+        b.emphasis = self.emphasis;
+        b.strong = self.strong;
+        b
+    }
+}
+
+#[inline]
+fn push_usize(out: &mut String, mut n: usize) {
+    let mut buf = [0u8; 20];
+    let mut i = buf.len();
+    loop {
+        i -= 1;
+        buf[i] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    // SAFETY: buf[i..] contains only ASCII digits.
+    out.push_str(std::str::from_utf8(&buf[i..]).expect("ascii digits"));
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sep {
+    Empty,
+    Space,
+    Para,
+    Scene,
+}
+
+impl Sep {
+    #[inline]
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Empty => "",
+            Self::Space => " ",
+            Self::Para => "\n\n",
+            Self::Scene => "\n\n\n",
+        }
+    }
+
+    #[inline]
+    fn into_string(self) -> String {
+        match self {
+            Self::Empty => String::new(),
+            Self::Space => " ".to_string(),
+            Self::Para => "\n\n".to_string(),
+            Self::Scene => "\n\n\n".to_string(),
+        }
+    }
+
+    #[inline]
+    fn has_newline(self) -> bool {
+        matches!(self, Self::Para | Self::Scene)
+    }
+}
+
 struct SectionBuilder<'a> {
     name: &'a str,
     anchors: &'a HashMap<(String, String), String>,
+    file_anchors: Option<&'a HashMap<&'a str, &'a str>>,
     counts: HashMap<String, usize>,
     blocks: Vec<Block>,
     title: Option<String>,
-    separator: String,
+    separator: Sep,
     image: Option<Block>,
     out_sections: Vec<(Option<String>, Vec<Block>)>,
 }
 
 impl<'a> SectionBuilder<'a> {
-    fn new(name: &'a str, anchors: &'a HashMap<(String, String), String>) -> Self {
+    fn new(
+        name: &'a str,
+        anchors: &'a HashMap<(String, String), String>,
+        file_anchors: Option<&'a HashMap<&'a str, &'a str>>,
+    ) -> Self {
         Self {
             name,
             anchors,
-            counts: HashMap::new(),
-            blocks: Vec::new(),
+            file_anchors,
+            counts: HashMap::with_capacity(64),
+            blocks: Vec::with_capacity(64),
             title: None,
-            separator: "\n\n".to_string(),
+            separator: Sep::Para,
             image: None,
             out_sections: Vec::new(),
         }
+    }
+
+    fn lookup_anchor(&self, anchor: &str) -> Option<&'a str> {
+        if let Some(map) = self.file_anchors {
+            return map.get(anchor).copied();
+        }
+        if self.anchors.is_empty() {
+            return None;
+        }
+        self.anchors
+            .get(&(self.name.to_string(), anchor.to_string()))
+            .map(String::as_str)
     }
 
     fn emit(&mut self, mut block: Block, plain_text: Option<&str>) {
@@ -1094,21 +1332,23 @@ impl<'a> SectionBuilder<'a> {
         let trailing_space = raw_text.chars().next_back().is_some_and(char::is_whitespace);
         let text = if !matches!(block.kind, BlockKind::Equation | BlockKind::SceneBreak) {
             if raw_text.trim().is_empty() {
-                if self.separator.is_empty() && !raw_text.is_empty() {
-                    self.separator = " ".to_string();
+                if self.separator == Sep::Empty && !raw_text.is_empty() {
+                    self.separator = Sep::Space;
                 }
                 return;
             }
-            if raw_text.chars().next().is_some_and(char::is_whitespace) && self.separator.is_empty() {
-                self.separator = " ".to_string();
+            if raw_text.chars().next().is_some_and(char::is_whitespace)
+                && self.separator == Sep::Empty
+            {
+                self.separator = Sep::Space;
             }
-            raw_text.split_whitespace().collect::<Vec<_>>().join(" ")
+            normalize_ws_fast(raw_text)
         } else {
             raw_text.to_string()
         };
 
         if block.warning == "Unstructured notation"
-            && !self.separator.contains('\n')
+            && !self.separator.has_newline()
             && self.blocks.last().is_some_and(|prev| {
                 matches!(
                     prev.warning.as_str(),
@@ -1118,48 +1358,148 @@ impl<'a> SectionBuilder<'a> {
             })
         {
             if let Some(prev) = self.blocks.last_mut() {
-                prev.text.push_str(&self.separator);
+                prev.text.push_str(self.separator.as_str());
                 prev.text.push_str(&text);
             }
-            self.separator.clear();
+            self.separator = Sep::Empty;
             return;
         }
 
-        let count = self.counts.entry(block.location.clone()).or_insert(0);
-        *count += 1;
-        let key = format!("{}:{count}", block.location);
+        let count = if let Some(c) = self.counts.get_mut(&block.location) {
+            *c += 1;
+            *c
+        } else {
+            self.counts.insert(block.location.clone(), 1);
+            1
+        };
+        let mut key = String::with_capacity(block.location.len() + 8);
+        key.push_str(&block.location);
+        key.push(':');
+        push_usize(&mut key, count);
 
+        let sep = std::mem::replace(&mut self.separator, Sep::Empty).into_string();
         if is_plain {
-            let mut nb = Block::new(key, block.kind, block.location, text);
-            nb.language = block.language;
-            nb.emphasis = block.emphasis;
-            nb.strong = block.strong;
-            nb.href = block.href;
-            nb.separator = std::mem::take(&mut self.separator);
-            self.blocks.push(nb);
+            self.blocks.push(Block {
+                id: key,
+                kind: block.kind,
+                location: block.location,
+                text,
+                language: block.language,
+                mathml: String::new(),
+                tex: String::new(),
+                warning: String::new(),
+                emphasis: block.emphasis,
+                strong: block.strong,
+                href: block.href,
+                separator: sep,
+                bbox: None,
+                confidence: None,
+                source_start: 0,
+                source_end: 0,
+                source_utf16_start: 0,
+                source_utf16_end: 0,
+            });
         } else {
             block.id = key;
             block.text = text;
-            block.separator = std::mem::take(&mut self.separator);
+            block.separator = sep;
             self.blocks.push(block);
         }
 
         self.separator = if trailing_space {
-            " ".to_string()
+            Sep::Space
         } else {
-            String::new()
+            Sep::Empty
         };
         if self.blocks.last().is_some_and(|b| b.kind == BlockKind::SceneBreak) {
-            self.separator = "\n\n\n".to_string();
+            self.separator = Sep::Scene;
         }
     }
 
-    fn emit_text(&mut self, text: &str, source: &Block) {
-        if !MARKER_RE.is_match(text) {
-            self.emit(source.clone(), Some(text));
+    fn emit_plain_ctx(&mut self, ctx: VisitCtx<'_>, raw_text: &str) {
+        let trailing_space = raw_text
+            .as_bytes()
+            .last()
+            .is_some_and(|&b| {
+                if b < 0x80 {
+                    b.is_ascii_whitespace()
+                } else {
+                    raw_text.chars().next_back().is_some_and(char::is_whitespace)
+                }
+            });
+        let text = if !matches!(ctx.kind, BlockKind::Equation | BlockKind::SceneBreak) {
+            if raw_text.trim().is_empty() {
+                if self.separator == Sep::Empty && !raw_text.is_empty() {
+                    self.separator = Sep::Space;
+                }
+                return;
+            }
+            let leading_ws = raw_text.as_bytes().first().is_some_and(|&b| {
+                if b < 0x80 {
+                    b.is_ascii_whitespace()
+                } else {
+                    raw_text.chars().next().is_some_and(char::is_whitespace)
+                }
+            });
+            if leading_ws && self.separator == Sep::Empty {
+                self.separator = Sep::Space;
+            }
+            normalize_ws_fast(raw_text)
         } else {
+            raw_text.to_string()
+        };
+
+        let count = if let Some(c) = self.counts.get_mut(ctx.location) {
+            *c += 1;
+            *c
+        } else {
+            self.counts.insert(ctx.location.to_string(), 1);
+            1
+        };
+        let mut key = String::with_capacity(ctx.location.len() + 8);
+        key.push_str(ctx.location);
+        key.push(':');
+        push_usize(&mut key, count);
+
+        let sep = std::mem::replace(&mut self.separator, Sep::Empty).into_string();
+        self.blocks.push(Block {
+            id: key,
+            kind: ctx.kind,
+            location: ctx.location.to_string(),
+            text,
+            language: ctx.language.to_string(),
+            mathml: String::new(),
+            tex: String::new(),
+            warning: String::new(),
+            emphasis: ctx.emphasis,
+            strong: ctx.strong,
+            href: ctx.href.to_string(),
+            separator: sep,
+            bbox: None,
+            confidence: None,
+            source_start: 0,
+            source_end: 0,
+            source_utf16_start: 0,
+            source_utf16_end: 0,
+        });
+
+        self.separator = if trailing_space {
+            Sep::Space
+        } else {
+            Sep::Empty
+        };
+        if ctx.kind == BlockKind::SceneBreak {
+            self.separator = Sep::Scene;
+        }
+    }
+
+    fn emit_text(&mut self, text: &str, ctx: VisitCtx<'_>) {
+        if !has_marker(text) {
+            self.emit_plain_ctx(ctx, text);
+        } else {
+            let source = ctx.to_block();
             let mut parts = Vec::new();
-            emit_parts(text, source, &mut parts);
+            emit_parts(text, &source, &mut parts);
             for part in parts {
                 self.emit(part, None);
             }
@@ -1187,23 +1527,29 @@ impl<'a> SectionBuilder<'a> {
         self.out_sections.push((self.title.clone(), blocks));
     }
 
-    fn visit(&mut self, node: &Element, source: &Block) {
+    fn visit(&mut self, node: &Element, source: VisitCtx<'_>) {
         self.visit_inner(node, source, 0);
     }
 
-    fn visit_inner(&mut self, node: &Element, source: &Block, depth: usize) {
+    fn visit_inner(&mut self, node: &Element, source: VisitCtx<'_>, depth: usize) {
         if depth > MAX_HTML_DEPTH {
             return;
         }
         let tag = node.local_name.as_str();
-        let classes: Vec<String> = node
-            .attr("class")
-            .unwrap_or("")
-            .to_ascii_lowercase()
-            .split_whitespace()
-            .map(str::to_string)
-            .collect();
-        let role = node.attr("role").unwrap_or("");
+        let (class_attr, role, hidden, anchor, epub_type_attr, href_attr, lang_attr) =
+            if node.attrs.is_empty() {
+                ("", "", false, "", "", None, None)
+            } else {
+                (
+                    node.attr("class").unwrap_or(""),
+                    node.attr("role").unwrap_or(""),
+                    node.has_attr("hidden"),
+                    node.attr("id").or_else(|| node.attr("name")).unwrap_or(""),
+                    node.epub_type().unwrap_or(""),
+                    node.attr("href"),
+                    node.lang(),
+                )
+            };
         let is_math_script = tag == "script"
             && node
                 .attr("type")
@@ -1211,69 +1557,72 @@ impl<'a> SectionBuilder<'a> {
 
         if matches!(tag, "nav" | "style" | "noscript")
             || (tag == "script" && !is_math_script)
-            || node.has_attr("hidden")
+            || hidden
             || role == "doc-backlink"
         {
             return;
         }
 
-        let anchor = node.attr("id").or_else(|| node.attr("name")).unwrap_or("");
         if !anchor.is_empty()
-            && let Some(label) = self.anchors.get(&(self.name.to_string(), anchor.to_string())) {
-                self.finish_section();
-                self.title = Some(label.clone());
-                self.separator = "\n\n".to_string();
-            }
-
-        let mut location = source.location.clone();
-        if !anchor.is_empty() {
-            location = format!("{}#{anchor}", self.name);
-        } else if !location.contains('#') && (is_paragraph_tag(tag) || location.is_empty()) {
-            location = format!("{}:line {}", self.name, node.line.max(1));
+            && let Some(label) = self.lookup_anchor(anchor)
+        {
+            self.finish_section();
+            self.title = Some(label.to_string());
+            self.separator = Sep::Para;
         }
 
-        let epub_types: Vec<&str> = node
-            .epub_type()
-            .unwrap_or("")
-            .split_whitespace()
-            .collect();
+        let loc_owned: String;
+        let location = if !anchor.is_empty() {
+            let mut s = String::with_capacity(self.name.len() + 1 + anchor.len());
+            s.push_str(self.name);
+            s.push('#');
+            s.push_str(anchor);
+            loc_owned = s;
+            loc_owned.as_str()
+        } else if !source.location.contains('#') && (is_paragraph_tag(tag) || source.location.is_empty()) {
+            let mut s = String::with_capacity(self.name.len() + 14);
+            s.push_str(self.name);
+            s.push_str(":line ");
+            push_usize(&mut s, node.line.max(1));
+            loc_owned = s;
+            loc_owned.as_str()
+        } else {
+            source.location
+        };
 
         let mut kind = source.kind;
         if matches!(tag, "h1" | "h2" | "h3" | "h4" | "h5" | "h6") {
             kind = BlockKind::Heading;
         } else if matches!(role, "doc-footnote" | "doc-endnotes" | "doc-endnote" | "note")
-            || classes.iter().any(|c| c == "footnotes")
-            || epub_types
-                .iter()
-                .any(|t| matches!(*t, "footnote" | "endnote" | "rearnote" | "note"))
+            || has_class(class_attr, "footnotes")
+            || (!epub_type_attr.is_empty()
+                && epub_type_attr
+                    .split_whitespace()
+                    .any(|t| matches!(t, "footnote" | "endnote" | "rearnote" | "note")))
         {
             kind = BlockKind::Note;
-        } else if matches!(tag, "caption" | "figcaption") || classes.iter().any(|c| c == "caption")
-        {
+        } else if matches!(tag, "caption" | "figcaption") || has_class(class_attr, "caption") {
             kind = BlockKind::Caption;
         } else if role == "doc-proof"
-            || classes.iter().any(|c| c == "proof")
-            || epub_types.contains(&"proof")
+            || has_class(class_attr, "proof")
+            || (!epub_type_attr.is_empty() && epub_type_attr.split_whitespace().any(|t| t == "proof"))
         {
             kind = BlockKind::Proof;
-        } else if tag == "a" && node.attr("href").is_some() {
+        } else if tag == "a" && href_attr.is_some() {
             kind = BlockKind::Reference;
         }
 
-        let mut next_source = Block::new("", kind, location, "");
-        next_source.href = node
-            .attr("href")
-            .unwrap_or(&source.href)
-            .to_string();
-        next_source.language = node
-            .lang()
-            .unwrap_or(&source.language)
-            .to_string();
-        next_source.emphasis = source.emphasis || matches!(tag, "em" | "i");
-        next_source.strong = source.strong || matches!(tag, "strong" | "b");
+        let next_source = VisitCtx {
+            kind,
+            location,
+            href: href_attr.unwrap_or(source.href),
+            language: lang_attr.unwrap_or(source.language),
+            emphasis: source.emphasis || matches!(tag, "em" | "i"),
+            strong: source.strong || matches!(tag, "strong" | "b"),
+        };
 
-        if tag == "hr" || classes.iter().any(|c| c == "scene-break") {
-            let mut sb = next_source;
+        if tag == "hr" || has_class(class_attr, "scene-break") {
+            let mut sb = next_source.to_block();
             sb.kind = BlockKind::SceneBreak;
             self.emit(sb, None);
             return;
@@ -1281,7 +1630,7 @@ impl<'a> SectionBuilder<'a> {
 
         if matches!(tag, "sub" | "sup")
             && kind != BlockKind::Reference
-            && self.separator.is_empty()
+            && self.separator == Sep::Empty
             && !node.has_descendant_matching(&|e| matches!(e.local_name.as_str(), "a" | "math"))
             && let Some(prev) = self.blocks.last() {
                 let value = node.iter_text().trim().to_string();
@@ -1308,11 +1657,11 @@ impl<'a> SectionBuilder<'a> {
                                 p_mut.text = prefix.trim_end().to_string();
                             }
                             self.separator = if trailing {
-                                " ".to_string()
+                                Sep::Space
                             } else {
-                                String::new()
+                                Sep::Empty
                             };
-                            let mut eq = next_source;
+                            let mut eq = next_source.to_block();
                             eq.kind = BlockKind::Equation;
                             eq.text = format!("{base_text}{notation}");
                             eq.warning = "Unstructured notation".to_string();
@@ -1347,7 +1696,7 @@ impl<'a> SectionBuilder<'a> {
                 .or_else(|| if !tex.is_empty() { Some(tex.clone()) } else { None })
                 .unwrap_or_else(|| node.iter_text().trim().to_string());
             let has_elem_children = node.child_elements().next().is_some();
-            let mut eq = next_source;
+            let mut eq = next_source.to_block();
             eq.kind = BlockKind::Equation;
             eq.warning = if has_elem_children && !alt.is_empty() {
                 String::new()
@@ -1375,7 +1724,7 @@ impl<'a> SectionBuilder<'a> {
         if is_math_script || explicit_tex.as_deref().is_some_and(|s| !s.is_empty()) {
             let raw = explicit_tex.unwrap_or_default();
             let trimmed = raw.trim().to_string();
-            let mut eq = next_source;
+            let mut eq = next_source.to_block();
             eq.kind = BlockKind::Equation;
             eq.warning = if trimmed.is_empty() {
                 "Empty TeX expression".to_string()
@@ -1389,9 +1738,9 @@ impl<'a> SectionBuilder<'a> {
         }
 
         let marked_math = role == "math"
-            || classes
-                .iter()
-                .any(|c| matches!(c.as_str(), "math" | "equation" | "formula"));
+            || has_class(class_attr, "math")
+            || has_class(class_attr, "equation")
+            || has_class(class_attr, "formula");
 
         if matches!(tag, "img" | "svg" | "object") {
             let alt = node
@@ -1399,15 +1748,16 @@ impl<'a> SectionBuilder<'a> {
                 .or_else(|| node.attr("aria-label"))
                 .unwrap_or("");
             if TEX_RE.find(alt).is_some_and(|m| m.start() == 0) {
+                let source_blk = next_source.to_block();
                 let mut parts = Vec::new();
-                emit_parts(alt, &next_source, &mut parts);
+                emit_parts(alt, &source_blk, &mut parts);
                 for p in parts {
                     self.emit(p, None);
                 }
             } else {
                 let hint = format!(
                     "{} {} {}",
-                    classes.join(" "),
+                    class_attr,
                     alt,
                     node.attr("src").unwrap_or("")
                 )
@@ -1417,20 +1767,22 @@ impl<'a> SectionBuilder<'a> {
                     || hint.contains("equation")
                     || hint.contains("formula")
                 {
-                    let mut eq = next_source;
+                    let mut eq = next_source.to_block();
                     eq.kind = BlockKind::Equation;
                     eq.text = alt.to_string();
                     eq.warning = "Equation image without structured notation".to_string();
                     self.emit(eq, None);
                 } else if !matches!(role, "presentation" | "none" | "doc-cover")
                     && node.attr("aria-hidden") != Some("true")
-                    && !classes
-                        .iter()
-                        .any(|c| matches!(c.as_str(), "decorative" | "ornament" | "spacer" | "cover"))
+                    && !has_class(class_attr, "decorative")
+                    && !has_class(class_attr, "ornament")
+                    && !has_class(class_attr, "spacer")
+                    && !has_class(class_attr, "cover")
                 {
-                    self.image = Some(next_source.clone());
+                    let img_blk = next_source.to_block();
+                    self.image = Some(img_blk.clone());
                     if !alt.is_empty() {
-                        let mut cap = next_source;
+                        let mut cap = img_blk;
                         cap.kind = BlockKind::Caption;
                         cap.text = alt.to_string();
                         self.emit(cap, None);
@@ -1449,7 +1801,7 @@ impl<'a> SectionBuilder<'a> {
         {
             let raw = node.iter_text().trim().to_string();
             if !TEX_RE.is_match(&raw) {
-                let mut eq = next_source;
+                let mut eq = next_source.to_block();
                 eq.kind = BlockKind::Equation;
                 eq.text = raw;
                 eq.warning = "Unstructured equation".to_string();
@@ -1458,34 +1810,30 @@ impl<'a> SectionBuilder<'a> {
             }
         }
 
-        if is_paragraph_tag(tag) && self.separator != "\n\n\n" {
-            self.separator = "\n\n".to_string();
+        if is_paragraph_tag(tag) && self.separator != Sep::Scene {
+            self.separator = Sep::Para;
         }
-        if matches!(tag, "td" | "th") && self.separator.is_empty() {
-            self.separator = " ".to_string();
+        if matches!(tag, "td" | "th") && self.separator == Sep::Empty {
+            self.separator = Sep::Space;
         }
 
-        if node.child_elements().next().is_none() {
-            let text = node.iter_text();
-            let trimmed = text.trim();
-            if !trimmed.is_empty() && SCENE_RE.is_match(trimmed) {
-                let mut sb = next_source;
-                sb.kind = BlockKind::SceneBreak;
-                sb.text = trimmed.to_string();
-                self.emit(sb, None);
-                return;
-            }
+        if let Some(sb_text) = is_scene_break_node(node) {
+            let mut sb = next_source.to_block();
+            sb.kind = BlockKind::SceneBreak;
+            sb.text = sb_text;
+            self.emit(sb, None);
+            return;
         }
 
         for child in &node.children {
             match child {
-                DomNode::Text(t) => self.emit_text(t, &next_source),
-                DomNode::Element(el) => self.visit_inner(el, &next_source, depth + 1),
+                DomNode::Text(t) => self.emit_text(t, next_source),
+                DomNode::Element(el) => self.visit_inner(el, next_source, depth + 1),
             }
         }
 
-        if is_paragraph_tag(tag) && self.separator != "\n\n\n" {
-            self.separator = "\n\n".to_string();
+        if is_paragraph_tag(tag) && self.separator != Sep::Scene {
+            self.separator = Sep::Para;
         }
     }
 }
@@ -1497,10 +1845,26 @@ pub fn sections(
     anchors: &HashMap<(String, String), String>,
     language: &str,
 ) -> Vec<(Option<String>, Vec<Block>)> {
-    let mut builder = SectionBuilder::new(name, anchors);
-    let mut root_source = Block::new("", BlockKind::Paragraph, "", "");
-    root_source.language = language.to_string();
-    builder.visit(body, &root_source);
+    sections_with_file_anchors(body, name, anchors, None, language)
+}
+
+fn sections_with_file_anchors(
+    body: &Element,
+    name: &str,
+    anchors: &HashMap<(String, String), String>,
+    file_anchors: Option<&HashMap<&str, &str>>,
+    language: &str,
+) -> Vec<(Option<String>, Vec<Block>)> {
+    let mut builder = SectionBuilder::new(name, anchors, file_anchors);
+    let root_source = VisitCtx {
+        kind: BlockKind::Paragraph,
+        location: "",
+        href: "",
+        language,
+        emphasis: false,
+        strong: false,
+    };
+    builder.visit(body, root_source);
     builder.finish_section();
     builder.out_sections
 }
@@ -1521,6 +1885,17 @@ pub fn markup_to_chapters(
     let mut chapters: Vec<Chapter> = Vec::new();
     let mut buf: Vec<Block> = Vec::new();
     let mut title = "Opening".to_string();
+
+    let mut anchors_by_file: HashMap<&str, HashMap<&str, &str>> = HashMap::new();
+    for ((file, frag), label) in anchors {
+        if !frag.is_empty() {
+            anchors_by_file
+                .entry(file.as_str())
+                .or_default()
+                .insert(frag.as_str(), label.as_str());
+        }
+    }
+    let empty_file_anchors: HashMap<&str, &str> = HashMap::new();
 
     let flush = |chapters: &mut Vec<Chapter>, buf: &mut Vec<Block>, title: &str| {
         if buf.is_empty() {
@@ -1622,7 +1997,7 @@ pub fn markup_to_chapters(
             .unwrap_or(default_language);
 
         let body_has_content =
-            body.child_elements().next().is_some() || !body.iter_text().trim().is_empty();
+            body.child_elements().next().is_some() || body.has_non_whitespace_text();
         let mut status = if body_has_content {
             CoverageStatus::Excluded
         } else {
@@ -1630,7 +2005,12 @@ pub fn markup_to_chapters(
         };
         let mut reason = String::new();
 
-        for (sec_label, blocks) in sections(body, &name, anchors, html_lang) {
+        let file_anchors = anchors_by_file
+            .get(name.as_str())
+            .unwrap_or(&empty_file_anchors);
+        for (sec_label, blocks) in
+            sections_with_file_anchors(body, &name, anchors, Some(file_anchors), html_lang)
+        {
             let problem = blocks
                 .iter()
                 .find(|b| b.kind == BlockKind::Figure && !b.warning.is_empty())

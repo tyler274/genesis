@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Read, Write};
+use std::sync::LazyLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
@@ -1167,14 +1168,31 @@ struct MarkupUsage {
     tags: HashSet<String>,
 }
 
+static MARKUP_CLASS_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?i)\bclass\s*=\s*["']([^"']*)["']"#).expect("class regex"));
+static MARKUP_ID_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?i)\bid\s*=\s*["']([^"']*)["']"#).expect("id regex"));
+static MARKUP_TAG_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"<([A-Za-z][A-Za-z0-9_-]*)"#).expect("tag regex"));
+static CSS_COMMENT_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?s)/\*.*?\*/").expect("css comment regex"));
+static CSS_CLASS_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\.([A-Za-z_][A-Za-z0-9_-]*)").expect("css class regex"));
+static CSS_ID_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"#([A-Za-z_][A-Za-z0-9_-]*)").expect("css id regex"));
+static CSS_ELEM_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?:^|[\s>+~])([A-Za-z][A-Za-z0-9_-]*)").expect("css elem regex"));
+static CSS_ATTR_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\[[^\]]*\]").expect("css attr regex"));
+static CSS_PSEUDO_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"::?[A-Za-z-]+(?:\([^)]*\))?").expect("css pseudo regex"));
+static PKG_VER_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"version\s*=\s*["'][^"']*["']"#).expect("package version regex"));
+
 fn collect_markup_usage(entries: &HashMap<String, (Vec<u8>, CompressionMethod)>) -> MarkupUsage {
     let mut classes = HashSet::new();
     let mut ids = HashSet::new();
     let mut tags = HashSet::new();
-
-    let class_re = Regex::new(r#"(?i)\bclass\s*=\s*["']([^"']*)["']"#).unwrap();
-    let id_re = Regex::new(r#"(?i)\bid\s*=\s*["']([^"']*)["']"#).unwrap();
-    let tag_re = Regex::new(r#"<([A-Za-z][A-Za-z0-9_-]*)"#).unwrap();
 
     for (name, (bytes, _)) in entries {
         if !is_xhtml_path(name) && !name.to_ascii_lowercase().ends_with(".svg") {
@@ -1183,18 +1201,18 @@ fn collect_markup_usage(entries: &HashMap<String, (Vec<u8>, CompressionMethod)>)
         let Ok(text) = std::str::from_utf8(bytes) else {
             continue;
         };
-        for cap in class_re.captures_iter(text) {
+        for cap in MARKUP_CLASS_RE.captures_iter(text) {
             for cls in cap[1].split_whitespace() {
                 classes.insert(cls.to_string());
             }
         }
-        for cap in id_re.captures_iter(text) {
+        for cap in MARKUP_ID_RE.captures_iter(text) {
             let id = cap[1].trim();
             if !id.is_empty() {
                 ids.insert(id.to_string());
             }
         }
-        for cap in tag_re.captures_iter(text) {
+        for cap in MARKUP_TAG_RE.captures_iter(text) {
             tags.insert(cap[1].to_ascii_lowercase());
         }
     }
@@ -1204,8 +1222,7 @@ fn collect_markup_usage(entries: &HashMap<String, (Vec<u8>, CompressionMethod)>)
 
 fn prune_unused_css(css: &str, usage: &MarkupUsage) -> (String, usize) {
     // Strip CSS comments before scanning rule blocks.
-    let comment_re = Regex::new(r"(?s)/\*.*?\*/").unwrap();
-    let clean = comment_re.replace_all(css, "");
+    let clean = CSS_COMMENT_RE.replace_all(css, "");
     let mut out = String::with_capacity(clean.len());
     let mut removed = 0usize;
     let bytes = clean.as_bytes();
@@ -1291,31 +1308,25 @@ fn prune_unused_css(css: &str, usage: &MarkupUsage) -> (String, usize) {
 }
 
 fn selector_is_used(selector: &str, usage: &MarkupUsage) -> bool {
-    let class_re = Regex::new(r"\.([A-Za-z_][A-Za-z0-9_-]*)").unwrap();
-    let id_re = Regex::new(r"#([A-Za-z_][A-Za-z0-9_-]*)").unwrap();
-    let elem_re = Regex::new(r"(?:^|[\s>+~])([A-Za-z][A-Za-z0-9_-]*)").unwrap();
-
     // Strip pseudo-classes/elements and attribute selectors so we inspect base tokens cleanly.
-    let attr_re = Regex::new(r"\[[^\]]*\]").unwrap();
-    let pseudo_re = Regex::new(r"::?[A-Za-z-]+(?:\([^)]*\))?").unwrap();
-    let stripped = attr_re.replace_all(selector, "");
-    let stripped = pseudo_re.replace_all(&stripped, "");
+    let stripped = CSS_ATTR_RE.replace_all(selector, "");
+    let stripped = CSS_PSEUDO_RE.replace_all(&stripped, "");
     let trimmed = stripped.trim();
     if trimmed.is_empty() || trimmed == "*" {
         return true;
     }
 
-    for cap in class_re.captures_iter(trimmed) {
+    for cap in CSS_CLASS_RE.captures_iter(trimmed) {
         if !usage.classes.contains(&cap[1]) {
             return false;
         }
     }
-    for cap in id_re.captures_iter(trimmed) {
+    for cap in CSS_ID_RE.captures_iter(trimmed) {
         if !usage.ids.contains(&cap[1]) {
             return false;
         }
     }
-    for cap in elem_re.captures_iter(trimmed) {
+    for cap in CSS_ELEM_RE.captures_iter(trimmed) {
         let tag = cap[1].to_ascii_lowercase();
         if !usage.tags.contains(&tag) {
             return false;
@@ -1401,9 +1412,8 @@ fn upgrade_opf_to_epub3(
         .map(|off| pkg.range().start + off + 1)
         .ok_or_else(|| FormatError::Xml("malformed <package> opening tag".into()))?;
     let pkg_open = &opf_xml[pkg.range().start..pkg_open_end];
-    let ver_re = Regex::new(r#"version\s*=\s*["'][^"']*["']"#).unwrap();
-    let new_pkg_open = if ver_re.is_match(pkg_open) {
-        ver_re.replace(pkg_open, "version=\"3.0\"").into_owned()
+    let new_pkg_open = if PKG_VER_RE.is_match(pkg_open) {
+        PKG_VER_RE.replace(pkg_open, "version=\"3.0\"").into_owned()
     } else {
         pkg_open.replacen('>', " version=\"3.0\">", 1)
     };

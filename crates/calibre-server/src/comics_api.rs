@@ -2,12 +2,11 @@
 //! Mihon-compatible server-side image processing (auto-crop borders, wide-page
 //! splitting, thumbnail downscaling), strong `ETag` caching, and sandboxed headers.
 
-use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
 
-use axum::Json;
 use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -23,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::mime::resolve_safe_asset_path;
-use crate::{ApiError, AppState};
+use crate::{ApiError, AppState, file_mtime_nanos, shared_bytes_body};
 
 /// Preferred comic archive formats in lookup order.
 pub const COMIC_FORMAT_PRIORITY: &[&str] = &["CBZ", "CBT", "CBR", "CB7"];
@@ -82,7 +81,7 @@ pub struct ComicManifestPageResponse {
 }
 
 /// Series navigation links computed from sibling books in the same series.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ComicSeriesNav {
     pub series_name: String,
     pub prev_book_id: Option<i64>,
@@ -101,6 +100,95 @@ pub struct ComicManifestResponse {
     pub reading_direction: String,
     pub is_webtoon_hint: bool,
     pub series_nav: Option<ComicSeriesNav>,
+}
+
+/// Maximum number of parsed comic manifests kept in the in-memory LRU cache.
+pub const COMIC_MANIFEST_CACHE_CAPACITY: usize = 16;
+
+pub type ComicManifestCacheKey = (PathBuf, u64, u128);
+
+/// Cached comic manifest response with pre-serialized JSON bytes and strong ETag.
+#[derive(Debug, Clone)]
+pub struct CachedComicManifest {
+    pub manifest: Arc<ComicManifestResponse>,
+    pub json_bytes: Arc<Vec<u8>>,
+    pub etag: String,
+}
+
+/// Bounded LRU cache of parsed comic manifests and pre-serialized JSON payloads.
+pub struct ComicManifestCache {
+    capacity: usize,
+    entries: Mutex<Vec<(ComicManifestCacheKey, CachedComicManifest)>>,
+}
+
+impl Default for ComicManifestCache {
+    fn default() -> Self {
+        Self::new(COMIC_MANIFEST_CACHE_CAPACITY)
+    }
+}
+
+impl ComicManifestCache {
+    pub fn new(capacity: usize) -> Self {
+        Self {
+            capacity: capacity.max(1),
+            entries: Mutex::new(Vec::new()),
+        }
+    }
+
+    pub fn get(&self, key: &ComicManifestCacheKey) -> Option<CachedComicManifest> {
+        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        let idx = entries.iter().position(|(k, _)| k == key)?;
+        let entry = entries.remove(idx);
+        let value = entry.1.clone();
+        entries.push(entry);
+        Some(value)
+    }
+
+    pub fn insert(&self, key: ComicManifestCacheKey, value: CachedComicManifest) {
+        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        entries.retain(|(k, _)| k.0 != key.0);
+        while entries.len() >= self.capacity {
+            entries.remove(0);
+        }
+        entries.push((key, value));
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.lock().unwrap_or_else(|e| e.into_inner()).len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+fn compute_manifest_etag(json_bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"calibre-comic-manifest-v1:");
+    hasher.update(json_bytes);
+    let digest = hasher.finalize();
+    format!("\"{}\"", hex::encode(&digest[..16]))
+}
+
+fn attach_manifest_headers(resp: &mut Response, etag: &str) {
+    let headers = resp.headers_mut();
+    if let Ok(etag_val) = HeaderValue::from_str(etag) {
+        headers.insert(header::ETAG, etag_val);
+    }
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static(CACHE_CONTROL_VALUE),
+    );
+}
+
+fn finalize_manifest_entry(manifest: ComicManifestResponse) -> Result<CachedComicManifest, ApiError> {
+    let json_bytes = serde_json::to_vec(&manifest).map_err(|e| ApiError::internal(e.to_string()))?;
+    let etag = compute_manifest_etag(&json_bytes);
+    Ok(CachedComicManifest {
+        manifest: Arc::new(manifest),
+        json_bytes: Arc::new(json_bytes),
+        etag,
+    })
 }
 
 fn find_comic_format(
@@ -197,7 +285,7 @@ fn compute_page_etag(
     format!("\"{}\"", hex::encode(&digest[..16]))
 }
 
-fn etag_matches(headers: &HeaderMap, current_etag: &str) -> bool {
+pub(crate) fn etag_matches(headers: &HeaderMap, current_etag: &str) -> bool {
     for value in headers.get_all(header::IF_NONE_MATCH) {
         let Ok(raw) = value.to_str() else {
             continue;
@@ -413,52 +501,16 @@ fn map_comic_format_err(err: FormatError) -> ApiError {
 pub async fn api_comic_manifest(
     State(state): State<AppState>,
     AxumPath(book_id): AxumPath<i64>,
-) -> Result<Json<ComicManifestResponse>, ApiError> {
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
     let library = state.current_library().await;
     let book = library.get_book(book_id).await?;
     let (fmt_upper, safe_path) = find_comic_format(library.root(), &book)?;
 
-    let manifest = tokio::task::spawn_blocking(move || inspect_comic_archive(&safe_path))
+    let meta = tokio::fs::metadata(&safe_path)
         .await
-        .map_err(|e| ApiError::internal(e.to_string()))?
-        .map_err(map_comic_format_err)?;
-
-    let mut tall_count = 0usize;
-    let pages: Vec<ComicManifestPageResponse> = manifest
-        .pages
-        .into_iter()
-        .map(|p| {
-            let aspect_ratio = match (p.width, p.height) {
-                (Some(w), Some(h)) if h > 0 => {
-                    Some(((f64::from(w) / f64::from(h)) * 1000.0).round() / 1000.0)
-                }
-                _ => None,
-            };
-            let is_landscape = matches!((p.width, p.height), (Some(w), Some(h)) if w > h);
-            let is_tall_strip =
-                matches!((p.width, p.height), (Some(w), Some(h)) if w > 0 && h >= w.saturating_mul(3));
-            if is_tall_strip {
-                tall_count += 1;
-            }
-            ComicManifestPageResponse {
-                index: p.index,
-                name: p.name,
-                mime: p.mime,
-                width: p.width,
-                height: p.height,
-                aspect_ratio,
-                is_landscape,
-                is_tall_strip,
-                is_double_page: p.is_double_page,
-                page_type: p.page_type,
-                bookmark: p.bookmark,
-            }
-        })
-        .collect();
-
-    let page_count = pages.len();
-    let is_webtoon_hint = (page_count > 0 && tall_count.saturating_mul(2) >= page_count)
-        || manga_indicates_webtoon(&manifest.comic_info);
+        .map_err(|e| ApiError::internal(format!("failed to read comic archive metadata: {e}")))?;
+    let cache_key = (safe_path.clone(), meta.len(), file_mtime_nanos(&meta));
 
     let series_nav = if let Some(series_name) = book
         .series
@@ -484,16 +536,96 @@ pub async fn api_comic_manifest(
         None
     };
 
-    Ok(Json(ComicManifestResponse {
-        book_id,
-        format: fmt_upper,
-        page_count,
-        pages,
-        comic_info: manifest.comic_info,
-        reading_direction: manifest.reading_direction,
-        is_webtoon_hint,
-        series_nav,
-    }))
+    let cached = if let Some(hit) = state.comic_manifests.get(&cache_key) {
+        if hit.manifest.book_id == book_id
+            && hit.manifest.format == fmt_upper
+            && hit.manifest.series_nav == series_nav
+        {
+            hit
+        } else {
+            let mut updated = (*hit.manifest).clone();
+            updated.book_id = book_id;
+            updated.format = fmt_upper;
+            updated.series_nav = series_nav;
+            let entry = finalize_manifest_entry(updated)?;
+            state.comic_manifests.insert(cache_key, entry.clone());
+            entry
+        }
+    } else {
+        let manifest = tokio::task::spawn_blocking(move || inspect_comic_archive(&safe_path))
+            .await
+            .map_err(|e| ApiError::internal(e.to_string()))?
+            .map_err(map_comic_format_err)?;
+
+        let mut tall_count = 0usize;
+        let pages: Vec<ComicManifestPageResponse> = manifest
+            .pages
+            .into_iter()
+            .map(|p| {
+                let aspect_ratio = match (p.width, p.height) {
+                    (Some(w), Some(h)) if h > 0 => {
+                        Some(((f64::from(w) / f64::from(h)) * 1000.0).round() / 1000.0)
+                    }
+                    _ => None,
+                };
+                let is_landscape = matches!((p.width, p.height), (Some(w), Some(h)) if w > h);
+                let is_tall_strip = matches!(
+                    (p.width, p.height),
+                    (Some(w), Some(h)) if w > 0 && h >= w.saturating_mul(3)
+                );
+                if is_tall_strip {
+                    tall_count += 1;
+                }
+                ComicManifestPageResponse {
+                    index: p.index,
+                    name: p.name,
+                    mime: p.mime,
+                    width: p.width,
+                    height: p.height,
+                    aspect_ratio,
+                    is_landscape,
+                    is_tall_strip,
+                    is_double_page: p.is_double_page,
+                    page_type: p.page_type,
+                    bookmark: p.bookmark,
+                }
+            })
+            .collect();
+
+        let page_count = pages.len();
+        let is_webtoon_hint = (page_count > 0 && tall_count.saturating_mul(2) >= page_count)
+            || manga_indicates_webtoon(&manifest.comic_info);
+
+        let entry = finalize_manifest_entry(ComicManifestResponse {
+            book_id,
+            format: fmt_upper,
+            page_count,
+            pages,
+            comic_info: manifest.comic_info,
+            reading_direction: manifest.reading_direction,
+            is_webtoon_hint,
+            series_nav,
+        })?;
+        state.comic_manifests.insert(cache_key, entry.clone());
+        entry
+    };
+
+    if etag_matches(&headers, &cached.etag) {
+        let mut resp = StatusCode::NOT_MODIFIED.into_response();
+        attach_manifest_headers(&mut resp, &cached.etag);
+        return Ok(resp);
+    }
+
+    let mut resp = Response::builder()
+        .status(StatusCode::OK)
+        .header(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        )
+        .body(shared_bytes_body(&cached.json_bytes))
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+    attach_manifest_headers(&mut resp, &cached.etag);
+    Ok(resp)
 }
 
 /// `GET /api/books/{id}/comic/pages/{index}` — extracts a comic page and optionally applies
@@ -512,7 +644,9 @@ pub async fn api_comic_page(
     let book = library.get_book(book_id).await?;
     let (fmt_upper, safe_path) = find_comic_format(library.root(), &book)?;
 
-    let meta = fs::metadata(&safe_path).map_err(|e| ApiError::internal(e.to_string()))?;
+    let meta = tokio::fs::metadata(&safe_path)
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()))?;
     let size = meta.len();
     let (mtime_secs, mtime_nanos) = meta
         .modified()
@@ -558,4 +692,115 @@ pub async fn api_comic_page(
         .into_response();
     attach_comic_headers(&mut resp, &etag);
     Ok(resp)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::{Body, to_bytes};
+    use axum::http::Request;
+    use calibre_db::{Library, NewBook};
+    use calibre_formats::write_cbz_bytes;
+    use image::{ImageFormat, RgbaImage};
+    use tempfile::TempDir;
+    use tower::ServiceExt as _;
+
+    use crate::build_router;
+
+    #[test]
+    fn comic_manifest_cache_evicts_lru() {
+        let cache = ComicManifestCache::new(2);
+        let make = |id: i64| {
+            let key = (PathBuf::from(format!("/lib/{id}.cbz")), 10, 1);
+            let manifest = ComicManifestResponse {
+                book_id: id,
+                format: "CBZ".into(),
+                page_count: 0,
+                pages: Vec::new(),
+                comic_info: ComicInfoMetadata::default(),
+                reading_direction: "ltr".into(),
+                is_webtoon_hint: false,
+                series_nav: None,
+            };
+            (key, finalize_manifest_entry(manifest).ok().expect("finalize"))
+        };
+
+        let (k1, v1) = make(1);
+        let (k2, v2) = make(2);
+        let (k3, v3) = make(3);
+        cache.insert(k1.clone(), v1);
+        cache.insert(k2.clone(), v2);
+        assert!(cache.get(&k1).is_some());
+        cache.insert(k3.clone(), v3);
+        assert_eq!(cache.len(), 2);
+        assert!(cache.get(&k2).is_none());
+        assert!(cache.get(&k1).is_some());
+        assert!(cache.get(&k3).is_some());
+    }
+
+    #[tokio::test]
+    async fn comic_manifest_caches_and_returns_304_with_cache_control() {
+        let tmp = TempDir::new().expect("tempdir");
+        let lib = Library::create(tmp.path().join("lib")).await.expect("lib");
+        let img = RgbaImage::from_pixel(16, 24, Rgba([10, 20, 30, 255]));
+        let mut png = Vec::new();
+        img.write_to(&mut Cursor::new(&mut png), ImageFormat::Png)
+            .expect("png");
+        let cbz_path = tmp.path().join("issue.cbz");
+        let bytes = write_cbz_bytes(&[("001.png", png.as_slice())], None).expect("cbz");
+        std::fs::write(&cbz_path, bytes).expect("write cbz");
+        let mut new_book = NewBook::new("Issue 1");
+        new_book.format_files = vec![cbz_path];
+        let book = lib.add_book(new_book).await.expect("add book");
+
+        let state = AppState::new(lib, "Comic Cache");
+        let router = build_router(state.clone());
+        let uri = format!("/api/books/{}/comic/manifest", book.id);
+
+        let resp1 = router
+            .clone()
+            .oneshot(Request::builder().uri(&uri).body(Body::empty()).unwrap())
+            .await
+            .expect("manifest 1");
+        assert_eq!(resp1.status(), StatusCode::OK);
+        assert_eq!(state.comic_manifests.len(), 1);
+        let etag = resp1
+            .headers()
+            .get(header::ETAG)
+            .and_then(|v| v.to_str().ok())
+            .expect("ETag")
+            .to_string();
+        assert_eq!(
+            resp1
+                .headers()
+                .get(header::CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
+            Some("private, max-age=3600")
+        );
+
+        let resp2 = router
+            .oneshot(
+                Request::builder()
+                    .uri(&uri)
+                    .header(header::IF_NONE_MATCH, &etag)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .expect("manifest 304");
+        assert_eq!(resp2.status(), StatusCode::NOT_MODIFIED);
+        assert_eq!(
+            resp2.headers().get(header::ETAG).and_then(|v| v.to_str().ok()),
+            Some(etag.as_str())
+        );
+        assert_eq!(
+            resp2
+                .headers()
+                .get(header::CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
+            Some("private, max-age=3600")
+        );
+        let body = to_bytes(resp2.into_body(), 1024).await.expect("body");
+        assert!(body.is_empty());
+    }
 }
