@@ -5766,6 +5766,7 @@ pub fn LibraryView() -> impl IntoView {
                                                                         class="mihon-series-pill-btn card-series-pill"
                                                                         title="Open Series Hub"
                                                                         on:click=move |ev| {
+                                                                            ev.prevent_default();
                                                                             ev.stop_propagation();
                                                                             series_hub_name.set(Some(s_click.clone()));
                                                                         }
@@ -8005,16 +8006,44 @@ pub fn LibraryView() -> impl IntoView {
                 })
             />
 
-            <SeriesHubDrawer
-                series_name=series_hub_name
-                on_open_book=Callback::new(move |id: i64| {
-                    state.record_last_opened_book(id);
-                    nav_to(format!("/read/{id}"));
-                })
-                on_changed=Callback::new(move |_| {
-                    state.request_library_refresh();
-                })
-            />
+            {
+                let series_hub_cover_id = Signal::derive(move || {
+                    let name = series_hub_name.get()?;
+                    let target = name.trim();
+                    books.with(|list| {
+                        let mut candidates: Vec<&BookRecordDto> = list
+                            .iter()
+                            .filter(|b| {
+                                b.has_cover
+                                    && b.series
+                                        .as_deref()
+                                        .map(str::trim)
+                                        .is_some_and(|s| s == target)
+                            })
+                            .collect();
+                        candidates.sort_by(|a, b| {
+                            a.series_index
+                                .partial_cmp(&b.series_index)
+                                .unwrap_or(std::cmp::Ordering::Equal)
+                                .then_with(|| a.id.cmp(&b.id))
+                        });
+                        candidates.first().map(|b| b.id)
+                    })
+                });
+                view! {
+                    <SeriesHubDrawer
+                        series_name=series_hub_name
+                        cover_book_id=series_hub_cover_id
+                        on_open_book=Callback::new(move |id: i64| {
+                            state.record_last_opened_book(id);
+                            nav_to(format!("/read/{id}"));
+                        })
+                        on_changed=Callback::new(move |_| {
+                            state.request_library_refresh();
+                        })
+                    />
+                }
+            }
         </div>
     }
 }

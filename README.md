@@ -41,16 +41,18 @@ Measured in release mode via `./scripts/run-perf-bench.sh`:
 
 | Benchmark | Baseline | Optimized | Speedup |
 | :--- | ---: | ---: | ---: |
-| `genesis_db.get_book_500` (mean) | `18.223 ms` | **`1.502 ms`** | **12.13×** |
-| `genesis_db.search_500` (p50) | `21.028 ms` | **`6.913 ms`** | **3.04×** |
+| `genesis_db.get_book_500` (mean) | `18.223 ms` | **`1.413 ms`** | **12.90×** |
+| `genesis_db.list_books_500` (mean) | `97.625 ms` | **`77.707 ms`** | **1.26×** |
+| `genesis_db.search_500` (p50) | `21.028 ms` | **`6.523 ms`** | **3.22×** |
 | `genesis_formats.epub_120ch_parse` (74 KiB) | `234.734 ms` (`0.30 MB/s`) | **`96.400 ms`** (`0.73 MB/s`) | **2.43×** |
 | `genesis_formats.coalesce_120ch` | `16.449 ms` | **`7.215 ms`** | **2.28×** |
 | `genesis_server.chapters_cold` | `79.395 ms` | **`42.714 ms`** | **1.86×** |
 | `genesis_server.asset_repeat_20` (mean) | `2.625 ms` | **`1.363 ms`** | **1.93×** |
 | `genesis_server.comic_manifest_repeat_20` (mean) | `2.596 ms` | **`1.142 ms`** | **2.27×** |
 | `genesis_server.chapters_concurrent_8` | `16.855 ms` | **`10.521 ms`** | **1.60×** |
+| `genesis_web_bg.wasm` (`wasm-opt -Oz` + `strip`) | `7,480,540 B` (`7.2M`) | **`6,168,376 B` (`5.9M`)** | **−17.54%** |
 
-<sub>Benchmark numbers above were recorded on the Wave 4 release suite immediately prior to the crate rename from `calibre_*` to `genesis_*`. Reproduce locally with `./scripts/run-perf-bench.sh`.</sub>
+<sub>`genesis_db.*` and `genesis_web_bg.wasm` numbers reflect SeaORM 2.0 `INNER JOIN` hydration and Nix `binaryen` `wasm-opt -Oz`; format/server rows are from the Wave 4 release suite. Reproduce locally with `./scripts/run-perf-bench.sh`.</sub>
 
 ## Architecture Overview
 

@@ -159,6 +159,8 @@
               openssl
               sqlite
               ffmpeg
+              wasm-bindgen-cli
+              binaryen
               just
               jq
               perl
@@ -190,6 +192,8 @@
               openssl
               sqlite
               cargo-tauri
+              wasm-bindgen-cli
+              binaryen
             ];
             env = {
               RUST_TOOLCHAIN_CHANNEL = rustChannel;

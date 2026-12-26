@@ -1078,6 +1078,17 @@ button, input, select, textarea {
   max-width: 175px;
 }
 
+#studio-panel-narration .col-8 .table td:last-child {
+  white-space: nowrap;
+  padding-left: 8px;
+  padding-right: 10px;
+}
+
+#studio-panel-narration .col-8 .table td:last-child .btn {
+  padding: 5px 12px;
+  white-space: nowrap;
+}
+
 .model-card {
   border: 1px solid var(--border);
   background: var(--bg-elev);
@@ -4955,7 +4966,7 @@ html[data-eink-mode="true"] .reader-warmth-overlay {
 }
 
 .comic-tap-overlay {
-  position: fixed;
+  position: absolute;
   inset: 0;
   z-index: 22;
   pointer-events: none;
@@ -5009,9 +5020,9 @@ html[data-eink-mode="true"] .reader-warmth-overlay {
 }
 
 .comic-page-number-overlay {
-  position: fixed;
+  position: absolute;
   right: 12px;
-  bottom: 54px;
+  bottom: 72px;
   z-index: 25;
   padding: 2px 8px;
   border-radius: 999px;
@@ -5270,18 +5281,52 @@ html[data-eink-mode="true"] .reader-warmth-overlay {
 
 /* Responsive mobile / phone tweaks */
 @media (max-width: 767px) {
+  .comic-hud-top {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+  .comic-hud-left {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+  .comic-hud-titles {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+  }
   .comic-hud-title {
-    max-width: 28vw;
-    font-size: 0.82rem;
+    max-width: none;
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 0.84rem;
+  }
+  .comic-hud-right {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 4px;
   }
   .comic-hud-top,
   .comic-hud-bottom {
     padding: 6px 8px;
     gap: 6px;
+    box-sizing: border-box;
   }
+  .comic-hud-bottom {
+    flex-wrap: wrap;
+  }
+  .comic-hud-left .btn,
   .comic-hud-right .btn {
-    padding: 4px 6px;
-    font-size: 0.76rem;
+    padding: 4px 7px;
+    font-size: 0.75rem;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .comic-page-number-overlay {
+    bottom: 84px;
+  }
+  .comic-hud-hidden .comic-page-number-overlay {
+    bottom: 12px;
   }
 }
 
@@ -5470,6 +5515,8 @@ html[data-eink-mode="true"] .comic-page-number-overlay {
 }
 
 .card-series-pill {
+  position: relative;
+  z-index: 2;
   margin-top: 3px;
   align-self: flex-start;
 }
@@ -5487,6 +5534,14 @@ html[data-eink-mode="true"] .comic-page-number-overlay {
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   flex-shrink: 0;
+}
+
+.mihon-series-cover-fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(155deg, var(--bg-elev), var(--bg-hover));
+  color: var(--text-muted);
 }
 
 .mihon-series-meta {

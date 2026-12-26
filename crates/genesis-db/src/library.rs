@@ -5,7 +5,7 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use sea_orm::sea_query::{Expr, ExprTrait, Order};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Order, Query};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait,
     FromQueryResult, PaginatorTrait, QueryFilter, QueryOrder, QueryTrait, Set, TransactionTrait,
@@ -122,6 +122,18 @@ struct IntegrityCheckRow {
     integrity_check: String,
 }
 
+#[derive(Debug, FromQueryResult)]
+struct BookTextRow {
+    book: i64,
+    value: String,
+}
+
+#[derive(Debug, FromQueryResult)]
+struct BookRatingRow {
+    book: i64,
+    rating: Option<i64>,
+}
+
 /// Pure-Rust handle to a Calibre 9.x library directory (`metadata.db` + book folders).
 pub struct Library {
     root: PathBuf,
@@ -174,7 +186,7 @@ impl Library {
             .order_by_asc(books::Column::Id)
             .all(&self.db)
             .await?;
-        self.hydrate_books(rows).await
+        self.hydrate_books_inner(rows, true).await
     }
 
     /// Fetch a single book by its Calibre ID.
@@ -1314,123 +1326,164 @@ impl Library {
     }
 
     async fn hydrate_books(&self, book_rows: Vec<books::Model>) -> Result<Vec<BookRecord>> {
+        self.hydrate_books_inner(book_rows, false).await
+    }
+
+    async fn hydrate_books_inner(
+        &self,
+        book_rows: Vec<books::Model>,
+        load_all: bool,
+    ) -> Result<Vec<BookRecord>> {
         if book_rows.is_empty() {
             return Ok(Vec::new());
         }
-        let ids: Vec<i64> = book_rows.iter().map(|b| b.id).collect();
+        let ids: Vec<i64> = if load_all {
+            Vec::new()
+        } else {
+            book_rows.iter().map(|b| b.id).collect()
+        };
         let ids_slice = ids.as_slice();
         let db = &self.db;
 
         let authors_fut = async {
-            let author_links = books_authors_link::Entity::find()
-                .filter(books_authors_link::Column::Book.is_in(ids_slice.iter().copied()))
-                .order_by_asc(books_authors_link::Column::Id)
+            let mut stmt = Query::select();
+            stmt.column((books_authors_link::Entity, books_authors_link::Column::Book))
+                .expr_as(
+                    Expr::col((authors::Entity, authors::Column::Name)),
+                    Alias::new("value"),
+                )
+                .from(books_authors_link::Entity)
+                .inner_join(
+                    authors::Entity,
+                    Expr::col((books_authors_link::Entity, books_authors_link::Column::Author))
+                        .equals((authors::Entity, authors::Column::Id)),
+                )
+                .order_by(
+                    (books_authors_link::Entity, books_authors_link::Column::Id),
+                    Order::Asc,
+                );
+            if !load_all {
+                stmt.and_where(
+                    Expr::col((books_authors_link::Entity, books_authors_link::Column::Book))
+                        .is_in(ids_slice.iter().copied()),
+                );
+            }
+            let rows = BookTextRow::find_by_statement(DbBackend::Sqlite.build(&stmt))
                 .all(db)
                 .await?;
             let mut book_authors: HashMap<i64, Vec<String>> = HashMap::new();
-            let referenced_ids = collect_unique_ids(&author_links, |l| l.author);
-            if !referenced_ids.is_empty() {
-                let author_rows = authors::Entity::find()
-                    .filter(authors::Column::Id.is_in(referenced_ids))
-                    .all(db)
-                    .await?;
-                let mut author_map: HashMap<i64, String> = HashMap::with_capacity(author_rows.len());
-                for a in author_rows {
-                    author_map.insert(a.id, a.name);
-                }
-                for link in author_links {
-                    if let Some(name) = author_map.get(&link.author) {
-                        book_authors
-                            .entry(link.book)
-                            .or_default()
-                            .push(name.clone());
-                    }
-                }
+            for row in rows {
+                book_authors.entry(row.book).or_default().push(row.value);
             }
             Ok::<_, Error>(book_authors)
         };
 
         let tags_fut = async {
-            let tag_links = books_tags_link::Entity::find()
-                .filter(books_tags_link::Column::Book.is_in(ids_slice.iter().copied()))
-                .order_by_asc(books_tags_link::Column::Id)
+            let mut stmt = Query::select();
+            stmt.column((books_tags_link::Entity, books_tags_link::Column::Book))
+                .expr_as(
+                    Expr::col((tags::Entity, tags::Column::Name)),
+                    Alias::new("value"),
+                )
+                .from(books_tags_link::Entity)
+                .inner_join(
+                    tags::Entity,
+                    Expr::col((books_tags_link::Entity, books_tags_link::Column::Tag))
+                        .equals((tags::Entity, tags::Column::Id)),
+                )
+                .order_by(
+                    (books_tags_link::Entity, books_tags_link::Column::Id),
+                    Order::Asc,
+                );
+            if !load_all {
+                stmt.and_where(
+                    Expr::col((books_tags_link::Entity, books_tags_link::Column::Book))
+                        .is_in(ids_slice.iter().copied()),
+                );
+            }
+            let rows = BookTextRow::find_by_statement(DbBackend::Sqlite.build(&stmt))
                 .all(db)
                 .await?;
             let mut book_tags: HashMap<i64, Vec<String>> = HashMap::new();
-            let referenced_ids = collect_unique_ids(&tag_links, |l| l.tag);
-            if !referenced_ids.is_empty() {
-                let tag_rows = tags::Entity::find()
-                    .filter(tags::Column::Id.is_in(referenced_ids))
-                    .all(db)
-                    .await?;
-                let mut tag_map: HashMap<i64, String> = HashMap::with_capacity(tag_rows.len());
-                for t in tag_rows {
-                    tag_map.insert(t.id, t.name);
-                }
-                for link in tag_links {
-                    if let Some(name) = tag_map.get(&link.tag) {
-                        book_tags.entry(link.book).or_default().push(name.clone());
-                    }
-                }
+            for row in rows {
+                book_tags.entry(row.book).or_default().push(row.value);
             }
             Ok::<_, Error>(book_tags)
         };
 
         let series_fut = async {
-            let series_links = books_series_link::Entity::find()
-                .filter(books_series_link::Column::Book.is_in(ids_slice.iter().copied()))
+            let mut stmt = Query::select();
+            stmt.column((books_series_link::Entity, books_series_link::Column::Book))
+                .expr_as(
+                    Expr::col((series::Entity, series::Column::Name)),
+                    Alias::new("value"),
+                )
+                .from(books_series_link::Entity)
+                .inner_join(
+                    series::Entity,
+                    Expr::col((books_series_link::Entity, books_series_link::Column::Series))
+                        .equals((series::Entity, series::Column::Id)),
+                );
+            if !load_all {
+                stmt.and_where(
+                    Expr::col((books_series_link::Entity, books_series_link::Column::Book))
+                        .is_in(ids_slice.iter().copied()),
+                );
+            }
+            let rows = BookTextRow::find_by_statement(DbBackend::Sqlite.build(&stmt))
                 .all(db)
                 .await?;
-            let mut book_series: HashMap<i64, String> = HashMap::new();
-            let referenced_ids = collect_unique_ids(&series_links, |l| l.series);
-            if !referenced_ids.is_empty() {
-                let series_rows = series::Entity::find()
-                    .filter(series::Column::Id.is_in(referenced_ids))
-                    .all(db)
-                    .await?;
-                let mut series_map: HashMap<i64, String> = HashMap::with_capacity(series_rows.len());
-                for s in series_rows {
-                    series_map.insert(s.id, s.name);
-                }
-                for link in series_links {
-                    if let Some(name) = series_map.get(&link.series) {
-                        book_series.insert(link.book, name.clone());
-                    }
-                }
+            let mut book_series: HashMap<i64, String> = HashMap::with_capacity(rows.len());
+            for row in rows {
+                book_series.insert(row.book, row.value);
             }
             Ok::<_, Error>(book_series)
         };
 
         let publishers_fut = async {
-            let pub_links = books_publishers_link::Entity::find()
-                .filter(books_publishers_link::Column::Book.is_in(ids_slice.iter().copied()))
+            let mut stmt = Query::select();
+            stmt.column((
+                books_publishers_link::Entity,
+                books_publishers_link::Column::Book,
+            ))
+            .expr_as(
+                Expr::col((publishers::Entity, publishers::Column::Name)),
+                Alias::new("value"),
+            )
+            .from(books_publishers_link::Entity)
+            .inner_join(
+                publishers::Entity,
+                Expr::col((
+                    books_publishers_link::Entity,
+                    books_publishers_link::Column::Publisher,
+                ))
+                .equals((publishers::Entity, publishers::Column::Id)),
+            );
+            if !load_all {
+                stmt.and_where(
+                    Expr::col((
+                        books_publishers_link::Entity,
+                        books_publishers_link::Column::Book,
+                    ))
+                    .is_in(ids_slice.iter().copied()),
+                );
+            }
+            let rows = BookTextRow::find_by_statement(DbBackend::Sqlite.build(&stmt))
                 .all(db)
                 .await?;
-            let mut book_publishers: HashMap<i64, String> = HashMap::new();
-            let referenced_ids = collect_unique_ids(&pub_links, |l| l.publisher);
-            if !referenced_ids.is_empty() {
-                let pub_rows = publishers::Entity::find()
-                    .filter(publishers::Column::Id.is_in(referenced_ids))
-                    .all(db)
-                    .await?;
-                let mut pub_map: HashMap<i64, String> = HashMap::with_capacity(pub_rows.len());
-                for p in pub_rows {
-                    pub_map.insert(p.id, p.name);
-                }
-                for link in pub_links {
-                    if let Some(name) = pub_map.get(&link.publisher) {
-                        book_publishers.insert(link.book, name.clone());
-                    }
-                }
+            let mut book_publishers: HashMap<i64, String> = HashMap::with_capacity(rows.len());
+            for row in rows {
+                book_publishers.insert(row.book, row.value);
             }
             Ok::<_, Error>(book_publishers)
         };
 
         let comments_fut = async {
-            let comment_rows = comments::Entity::find()
-                .filter(comments::Column::Book.is_in(ids_slice.iter().copied()))
-                .all(db)
-                .await?;
+            let mut select = comments::Entity::find();
+            if !load_all {
+                select = select.filter(comments::Column::Book.is_in(ids_slice.iter().copied()));
+            }
+            let comment_rows = select.all(db).await?;
             let mut comment_map: HashMap<i64, String> = HashMap::with_capacity(comment_rows.len());
             for c in comment_rows {
                 comment_map.insert(c.book, c.text);
@@ -1439,67 +1492,94 @@ impl Library {
         };
 
         let ratings_fut = async {
-            let rating_links = books_ratings_link::Entity::find()
-                .filter(books_ratings_link::Column::Book.is_in(ids_slice.iter().copied()))
+            let mut stmt = Query::select();
+            stmt.column((books_ratings_link::Entity, books_ratings_link::Column::Book))
+                .expr_as(
+                    Expr::col((ratings::Entity, ratings::Column::Rating)),
+                    Alias::new("rating"),
+                )
+                .from(books_ratings_link::Entity)
+                .inner_join(
+                    ratings::Entity,
+                    Expr::col((books_ratings_link::Entity, books_ratings_link::Column::Rating))
+                        .equals((ratings::Entity, ratings::Column::Id)),
+                );
+            if !load_all {
+                stmt.and_where(
+                    Expr::col((books_ratings_link::Entity, books_ratings_link::Column::Book))
+                        .is_in(ids_slice.iter().copied()),
+                );
+            }
+            let rows = BookRatingRow::find_by_statement(DbBackend::Sqlite.build(&stmt))
                 .all(db)
                 .await?;
-            let mut book_ratings: HashMap<i64, i64> = HashMap::new();
-            let referenced_ids = collect_unique_ids(&rating_links, |l| l.rating);
-            if !referenced_ids.is_empty() {
-                let rating_rows = ratings::Entity::find()
-                    .filter(ratings::Column::Id.is_in(referenced_ids))
-                    .all(db)
-                    .await?;
-                let mut rating_map: HashMap<i64, i64> = HashMap::with_capacity(rating_rows.len());
-                for r in rating_rows {
-                    if let Some(val) = r.rating {
-                        rating_map.insert(r.id, val);
-                    }
-                }
-                for link in rating_links {
-                    if let Some(val) = rating_map.get(&link.rating) {
-                        book_ratings.insert(link.book, *val);
-                    }
+            let mut book_ratings: HashMap<i64, i64> = HashMap::with_capacity(rows.len());
+            for row in rows {
+                if let Some(val) = row.rating {
+                    book_ratings.insert(row.book, val);
                 }
             }
             Ok::<_, Error>(book_ratings)
         };
 
         let languages_fut = async {
-            let lang_links = books_languages_link::Entity::find()
-                .filter(books_languages_link::Column::Book.is_in(ids_slice.iter().copied()))
-                .order_by_asc(books_languages_link::Column::ItemOrder)
-                .order_by_asc(books_languages_link::Column::Id)
+            let mut stmt = Query::select();
+            stmt.column((
+                books_languages_link::Entity,
+                books_languages_link::Column::Book,
+            ))
+            .expr_as(
+                Expr::col((languages::Entity, languages::Column::LangCode)),
+                Alias::new("value"),
+            )
+            .from(books_languages_link::Entity)
+            .inner_join(
+                languages::Entity,
+                Expr::col((
+                    books_languages_link::Entity,
+                    books_languages_link::Column::LangCode,
+                ))
+                .equals((languages::Entity, languages::Column::Id)),
+            )
+            .order_by(
+                (
+                    books_languages_link::Entity,
+                    books_languages_link::Column::ItemOrder,
+                ),
+                Order::Asc,
+            )
+            .order_by(
+                (
+                    books_languages_link::Entity,
+                    books_languages_link::Column::Id,
+                ),
+                Order::Asc,
+            );
+            if !load_all {
+                stmt.and_where(
+                    Expr::col((
+                        books_languages_link::Entity,
+                        books_languages_link::Column::Book,
+                    ))
+                    .is_in(ids_slice.iter().copied()),
+                );
+            }
+            let rows = BookTextRow::find_by_statement(DbBackend::Sqlite.build(&stmt))
                 .all(db)
                 .await?;
             let mut book_languages: HashMap<i64, Vec<String>> = HashMap::new();
-            let referenced_ids = collect_unique_ids(&lang_links, |l| l.lang_code);
-            if !referenced_ids.is_empty() {
-                let lang_rows = languages::Entity::find()
-                    .filter(languages::Column::Id.is_in(referenced_ids))
-                    .all(db)
-                    .await?;
-                let mut lang_map: HashMap<i64, String> = HashMap::with_capacity(lang_rows.len());
-                for l in lang_rows {
-                    lang_map.insert(l.id, l.lang_code);
-                }
-                for link in lang_links {
-                    if let Some(code) = lang_map.get(&link.lang_code) {
-                        book_languages
-                            .entry(link.book)
-                            .or_default()
-                            .push(code.clone());
-                    }
-                }
+            for row in rows {
+                book_languages.entry(row.book).or_default().push(row.value);
             }
             Ok::<_, Error>(book_languages)
         };
 
         let identifiers_fut = async {
-            let id_rows = identifiers::Entity::find()
-                .filter(identifiers::Column::Book.is_in(ids_slice.iter().copied()))
-                .all(db)
-                .await?;
+            let mut select = identifiers::Entity::find();
+            if !load_all {
+                select = select.filter(identifiers::Column::Book.is_in(ids_slice.iter().copied()));
+            }
+            let id_rows = select.all(db).await?;
             let mut book_ids: HashMap<i64, BTreeMap<String, String>> = HashMap::new();
             for row in id_rows {
                 book_ids
@@ -1511,11 +1591,11 @@ impl Library {
         };
 
         let formats_fut = async {
-            let data_rows = data::Entity::find()
-                .filter(data::Column::Book.is_in(ids_slice.iter().copied()))
-                .order_by(data::Column::Format, Order::Asc)
-                .all(db)
-                .await?;
+            let mut select = data::Entity::find();
+            if !load_all {
+                select = select.filter(data::Column::Book.is_in(ids_slice.iter().copied()));
+            }
+            let data_rows = select.order_by(data::Column::Format, Order::Asc).all(db).await?;
             let mut book_formats: HashMap<i64, Vec<data::Model>> = HashMap::new();
             for row in data_rows {
                 book_formats.entry(row.book).or_default().push(row);
@@ -1589,16 +1669,6 @@ impl Library {
         }
         Ok(records)
     }
-}
-
-fn collect_unique_ids<T>(items: &[T], id_fn: impl Fn(&T) -> i64) -> Vec<i64> {
-    if items.is_empty() {
-        return Vec::new();
-    }
-    let mut ids: Vec<i64> = items.iter().map(id_fn).collect();
-    ids.sort_unstable();
-    ids.dedup();
-    ids
 }
 
 fn normalize_format(format: &str) -> Result<String> {
