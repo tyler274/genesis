@@ -58,6 +58,43 @@ pub fn safe_tracker_url(raw: Option<&str>) -> Option<String> {
     Some(trimmed.to_string())
 }
 
+/// Resolves a safe external `https://` URL for a tracker row.
+///
+/// When `remote_url` is present and non-empty, it is strictly validated with
+/// [`safe_tracker_url`] (rejecting unsafe schemes instead of overwriting them).
+/// When `remote_url` is omitted or blank, a canonical `https://` URL is built
+/// for known tracker services (`anilist`, `mal`/`myanimelist`, `kitsu`,
+/// `mangaupdates`, `shikimori`) using a validated `remote_id`.
+pub fn resolve_tracker_link_url(
+    service: &str,
+    remote_id: &str,
+    remote_url: Option<&str>,
+) -> Option<String> {
+    if let Some(raw) = remote_url {
+        if !raw.trim().is_empty() {
+            return safe_tracker_url(Some(raw));
+        }
+    }
+    let id = remote_id.trim();
+    if id.is_empty()
+        || id.contains("..")
+        || !id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    {
+        return None;
+    }
+    let built = match service.trim().to_ascii_lowercase().as_str() {
+        "anilist" => format!("https://anilist.co/manga/{id}"),
+        "mal" | "myanimelist" => format!("https://myanimelist.net/manga/{id}"),
+        "kitsu" => format!("https://kitsu.io/manga/{id}"),
+        "mangaupdates" => format!("https://www.mangaupdates.com/series/{id}"),
+        "shikimori" => format!("https://shikimori.one/mangas/{id}"),
+        _ => return None,
+    };
+    safe_tracker_url(Some(&built))
+}
+
 /// Formats a compact chapter progress readout for a tracker link (e.g. `12 / 24`).
 pub fn format_tracker_progress(last_chapter: Option<f64>, total: Option<i64>) -> String {
     let current = match last_chapter {
@@ -182,8 +219,9 @@ mod ui {
 
     use super::{
         TRACKER_STATUSES, compute_reordered_categories, format_chapter_page_progress,
-        format_import_summary, format_tracker_progress, parse_mihon_backup_json, safe_tracker_url,
-        sort_categories_for_display, tracker_status_label,
+        format_import_summary, format_tracker_progress, parse_mihon_backup_json,
+        resolve_tracker_link_url, safe_tracker_url, sort_categories_for_display,
+        tracker_status_label,
     };
     use crate::api::trigger_binary_download;
     use crate::api_types::{
@@ -619,9 +657,12 @@ mod ui {
         series_name: RwSignal<Option<String>>,
         on_open_book: Callback<i64>,
         #[prop(optional)] on_changed: Option<Callback<()>>,
+        #[prop(optional)] cover_book_id: Option<Signal<Option<i64>>>,
     ) -> impl IntoView {
         let state = expect_context::<AppState>();
         let detail = RwSignal::new(None::<SeriesDetailResponseDto>);
+        let fallback_cover_id = RwSignal::new(None::<i64>);
+        let cover_img_failed = RwSignal::new(false);
         let loading = RwSignal::new(false);
         let busy = RwSignal::new(false);
         let error_msg = RwSignal::new(None::<String>);
@@ -635,9 +676,24 @@ mod ui {
             let client = state.client();
             loading.set(true);
             error_msg.set(None);
+            fallback_cover_id.set(None);
+            cover_img_failed.set(false);
             spawn_local(async move {
                 match client.get_series(&name).await {
-                    Ok(resp) => detail.set(Some(resp)),
+                    Ok(resp) => {
+                        let needs_probe = resp.cover_book_id.is_none()
+                            && cover_book_id.is_none_or(|s| s.get_untracked().is_none());
+                        let first_book_id = resp.chapters.first().map(|c| c.book_id);
+                        detail.set(Some(resp));
+                        if needs_probe
+                            && let Some(first_id) = first_book_id
+                            && let Ok(book) = client.get_book(first_id).await
+                            && book.has_cover
+                            && series_name.get_untracked().as_deref() == Some(name.as_str())
+                        {
+                            fallback_cover_id.set(Some(book.id));
+                        }
+                    }
                     Err(e) => error_msg.set(Some(format!("Failed to load series: {e}"))),
                 }
                 loading.set(false);
@@ -649,6 +705,8 @@ mod ui {
                 fetch_series(name);
             } else {
                 detail.set(None);
+                fallback_cover_id.set(None);
+                cover_img_failed.set(false);
                 error_msg.set(None);
             }
         });
@@ -761,7 +819,11 @@ mod ui {
                                 let Some(d) = detail.get() else {
                                     return view! { <div /> }.into_any();
                                 };
-                                let cover_id = d.cover_book_id;
+                                let cover_id = d
+                                    .cover_book_id
+                                    .or_else(|| cover_book_id.and_then(|s| s.get()))
+                                    .or_else(|| fallback_cover_id.get());
+                                let series_label = d.series_name.clone();
                                 let resume_id = d
                                     .next_unread_book_id
                                     .or_else(|| d.chapters.first().map(|c| c.book_id));
@@ -778,13 +840,32 @@ mod ui {
 
                                 view! {
                                     <div class="mihon-series-header">
-                                        {cover_id.map(|cid| {
+                                        {if let Some(cid) = cover_id.filter(|_| !cover_img_failed.get()) {
                                             let src = state.api_url(&format!("/api/books/{cid}/cover"));
-                                            let alt = format!("Cover for {}", d.series_name);
+                                            let alt = format!("Cover for {series_label}");
                                             view! {
-                                                <img class="mihon-series-cover" src=src alt=alt />
+                                                <img
+                                                    class="mihon-series-cover"
+                                                    src=src
+                                                    alt=alt
+                                                    loading="lazy"
+                                                    on:error=move |_| cover_img_failed.set(true)
+                                                />
                                             }
-                                        })}
+                                            .into_any()
+                                        } else {
+                                            let alt = format!("No cover for {series_label}");
+                                            view! {
+                                                <div
+                                                    class="mihon-series-cover mihon-series-cover-fallback"
+                                                    role="img"
+                                                    aria-label=alt
+                                                >
+                                                    <span class="cover-cloth-ornament" aria-hidden="true">"✦"</span>
+                                                </div>
+                                            }
+                                            .into_any()
+                                        }}
                                         <div class="mihon-series-meta">
                                             <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center;">
                                                 {status_opt.map(|st| view! {
@@ -1524,7 +1605,11 @@ mod ui {
                                 .find(|s| s.key == svc_key)
                                 .map(|s| s.display_name)
                                 .unwrap_or_else(|| svc_key.clone());
-                            let safe_url = safe_tracker_url(tr.remote_url.as_deref());
+                            let safe_url = resolve_tracker_link_url(
+                                &tr.service,
+                                &tr.remote_id,
+                                tr.remote_url.as_deref(),
+                            );
                             let progress_text =
                                 format_tracker_progress(tr.last_chapter_read, tr.total_chapters);
                             let total_suffix = tr
@@ -1979,6 +2064,54 @@ mod tests {
         assert_eq!(safe_tracker_url(Some("https://")), None);
         assert_eq!(safe_tracker_url(Some("https:///path")), None);
         assert_eq!(safe_tracker_url(Some("https://evil.com/a b")), None);
+    }
+
+    #[test]
+    fn resolve_tracker_link_url_auto_links_known_services() {
+        assert_eq!(
+            resolve_tracker_link_url("anilist", "30013", None),
+            Some("https://anilist.co/manga/30013".to_string())
+        );
+        assert_eq!(
+            resolve_tracker_link_url("MAL", "13", Some("   ")),
+            Some("https://myanimelist.net/manga/13".to_string())
+        );
+        assert_eq!(
+            resolve_tracker_link_url("myanimelist", "2", None),
+            Some("https://myanimelist.net/manga/2".to_string())
+        );
+        assert_eq!(
+            resolve_tracker_link_url("kitsu", "1234", Some("")),
+            Some("https://kitsu.io/manga/1234".to_string())
+        );
+        assert_eq!(
+            resolve_tracker_link_url("mangaupdates", "abc123", None),
+            Some("https://www.mangaupdates.com/series/abc123".to_string())
+        );
+        assert_eq!(
+            resolve_tracker_link_url("shikimori", "99", None),
+            Some("https://shikimori.one/mangas/99".to_string())
+        );
+        // Explicit safe URL wins over template
+        assert_eq!(
+            resolve_tracker_link_url("anilist", "1", Some("https://anilist.co/manga/999")),
+            Some("https://anilist.co/manga/999".to_string())
+        );
+        // Explicit unsafe URL is rejected rather than overwritten
+        assert_eq!(
+            resolve_tracker_link_url("anilist", "1", Some("javascript:alert(1)")),
+            None
+        );
+        assert_eq!(
+            resolve_tracker_link_url("anilist", "1", Some("http://anilist.co/manga/1")),
+            None
+        );
+        // Unknown service or unsafe remote_id returns None
+        assert_eq!(resolve_tracker_link_url("komga", "42", None), None);
+        assert_eq!(resolve_tracker_link_url("anilist", "", None), None);
+        assert_eq!(resolve_tracker_link_url("anilist", "12/../../evil", None), None);
+        assert_eq!(resolve_tracker_link_url("anilist", "12?x=1", None), None);
+        assert_eq!(resolve_tracker_link_url("anilist", "12 34", None), None);
     }
 
     #[test]

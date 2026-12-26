@@ -87,6 +87,10 @@ pub struct ComicSeriesNav {
     pub prev_book_id: Option<i64>,
     pub next_book_id: Option<i64>,
     pub volume_label: String,
+    #[serde(default)]
+    pub prev_volume_label: Option<String>,
+    #[serde(default)]
+    pub next_volume_label: Option<String>,
 }
 
 /// Full manifest returned by `GET /api/books/{id}/comic/manifest`.
@@ -216,6 +220,19 @@ fn format_volume_label(series_index: f64) -> String {
         format!("Vol. {}", series_index as i64)
     } else {
         format!("Vol. {series_index}")
+    }
+}
+
+fn sibling_volume_label(book: &BookRecord) -> String {
+    if book.series_index.is_finite() && book.series_index > 0.0 {
+        format_volume_label(book.series_index)
+    } else {
+        let trimmed = book.title.trim();
+        if !trimmed.is_empty() {
+            trimmed.to_string()
+        } else {
+            format_volume_label(book.series_index)
+        }
     }
 }
 
@@ -520,17 +537,19 @@ pub async fn api_comic_manifest(
     {
         let siblings = library.sort_by_series_index(series_name).await?;
         let pos = siblings.iter().position(|b| b.id == book.id);
-        let prev_book_id = pos
-            .and_then(|i| i.checked_sub(1))
-            .map(|i| siblings[i].id);
-        let next_book_id = pos
-            .and_then(|i| siblings.get(i + 1))
-            .map(|b| b.id);
+        let prev_book = pos.and_then(|i| i.checked_sub(1)).map(|i| &siblings[i]);
+        let next_book = pos.and_then(|i| siblings.get(i + 1));
+        let prev_book_id = prev_book.map(|b| b.id);
+        let next_book_id = next_book.map(|b| b.id);
+        let prev_volume_label = prev_book.map(sibling_volume_label);
+        let next_volume_label = next_book.map(sibling_volume_label);
         Some(ComicSeriesNav {
             series_name: series_name.to_string(),
             prev_book_id,
             next_book_id,
             volume_label: format_volume_label(book.series_index),
+            prev_volume_label,
+            next_volume_label,
         })
     } else {
         None
@@ -802,5 +821,80 @@ mod tests {
         );
         let body = to_bytes(resp2.into_body(), 1024).await.expect("body");
         assert!(body.is_empty());
+    }
+
+    #[tokio::test]
+    async fn comic_manifest_populates_prev_and_next_volume_labels() {
+        let tmp = TempDir::new().expect("tempdir");
+        let lib = Library::create(tmp.path().join("lib")).await.expect("lib");
+        let img = RgbaImage::from_pixel(16, 24, Rgba([40, 50, 60, 255]));
+        let mut png = Vec::new();
+        img.write_to(&mut Cursor::new(&mut png), ImageFormat::Png)
+            .expect("png");
+        let bytes = write_cbz_bytes(&[("001.png", png.as_slice())], None).expect("cbz");
+
+        let add_vol = |name: &str, title: &str, series_index: f64| {
+            let path = tmp.path().join(name);
+            std::fs::write(&path, &bytes).expect("write cbz");
+            let mut nb = NewBook::new(title);
+            nb.series = Some("Starlight Chronicles".to_string());
+            nb.series_index = Some(series_index);
+            nb.format_files = vec![path];
+            nb
+        };
+
+        let v0 = lib
+            .add_book(add_vol("v0.cbz", "Prologue Special", 0.0))
+            .await
+            .expect("v0");
+        let v1 = lib
+            .add_book(add_vol("v1.cbz", "Starlight 1", 1.0))
+            .await
+            .expect("v1");
+        let v2 = lib
+            .add_book(add_vol("v2.cbz", "Starlight 2", 2.0))
+            .await
+            .expect("v2");
+
+        let router = build_router(AppState::new(lib, "Series Nav Labels"));
+
+        let fetch_nav = |id: i64| {
+            let r = router.clone();
+            async move {
+                let resp = r
+                    .oneshot(
+                        Request::builder()
+                            .uri(format!("/api/books/{id}/comic/manifest"))
+                            .body(Body::empty())
+                            .unwrap(),
+                    )
+                    .await
+                    .expect("manifest");
+                assert_eq!(resp.status(), StatusCode::OK);
+                let raw = to_bytes(resp.into_body(), 1024 * 64).await.expect("body");
+                let parsed: ComicManifestResponse =
+                    serde_json::from_slice(&raw).expect("parse manifest");
+                parsed.series_nav.expect("series_nav")
+            }
+        };
+
+        let n0 = fetch_nav(v0.id).await;
+        assert_eq!(n0.prev_book_id, None);
+        assert_eq!(n0.prev_volume_label, None);
+        assert_eq!(n0.next_book_id, Some(v1.id));
+        assert_eq!(n0.next_volume_label.as_deref(), Some("Vol. 1"));
+
+        let n1 = fetch_nav(v1.id).await;
+        assert_eq!(n1.prev_book_id, Some(v0.id));
+        assert_eq!(n1.prev_volume_label.as_deref(), Some("Prologue Special"));
+        assert_eq!(n1.volume_label, "Vol. 1");
+        assert_eq!(n1.next_book_id, Some(v2.id));
+        assert_eq!(n1.next_volume_label.as_deref(), Some("Vol. 2"));
+
+        let n2 = fetch_nav(v2.id).await;
+        assert_eq!(n2.prev_book_id, Some(v1.id));
+        assert_eq!(n2.prev_volume_label.as_deref(), Some("Vol. 1"));
+        assert_eq!(n2.next_book_id, None);
+        assert_eq!(n2.next_volume_label, None);
     }
 }

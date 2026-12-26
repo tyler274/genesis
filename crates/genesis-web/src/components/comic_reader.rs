@@ -1157,22 +1157,6 @@ pub fn ComicReader(
                     ></div>
                 </Show>
 
-                // ---- Translucent Tap Zone Visual Guide ----
-                <Show when=move || prefs.get().show_tap_zones>
-                    <TapZoneGuideOverlay
-                        preset=prefs.get().tap_zone_preset
-                        is_rtl=is_rtl.get()
-                        inverted=prefs.get().invert_tap_zones
-                    />
-                </Show>
-
-                // ---- Always-on compact page number badge (when enabled) ----
-                <Show when=move || { prefs.get().show_page_number && page_count.get() > 0 }>
-                    <div class="comic-page-number-overlay" aria-live="polite">
-                        {move || format!("{} / {}", current_page.get() + 1, page_count.get())}
-                    </div>
-                </Show>
-
                 // ---- Hidden 3-page lookahead prefetcher ----
                 <div class="comic-prefetch-bin" aria-hidden="true">
                     {move || {
@@ -1185,28 +1169,57 @@ pub fn ComicReader(
                 </div>
             </div>
 
+            // ---- Translucent Tap Zone Visual Guide (clipped to reader canvas) ----
+            <Show when=move || prefs.get().show_tap_zones>
+                <TapZoneGuideOverlay
+                    preset=prefs.get().tap_zone_preset
+                    is_rtl=is_rtl.get()
+                    inverted=prefs.get().invert_tap_zones
+                />
+            </Show>
+
+            // ---- Always-on compact page number badge (when enabled) ----
+            <Show when=move || { prefs.get().show_page_number && page_count.get() > 0 }>
+                <div class="comic-page-number-overlay" aria-live="polite">
+                    {move || format!("{} / {}", current_page.get() + 1, page_count.get())}
+                </div>
+            </Show>
+
             // ---- Chapter Transition Card (Mihon-style) ----
             <Show when=move || transition_card.get().is_some()>
                 {move || {
                     let card = transition_card.get()?;
                     let nav: ComicSeriesNavDto = series_nav.get()?;
                     let cur_title = title_stored.get_value();
-                    let label = nav.volume_label.clone().unwrap_or_else(|| nav.series_name.clone());
                     let (heading, target_id, btn_label) = match card {
                         ComicTransitionCard::NextChapter => {
                             let id = nav.next_book_id?;
+                            let next_label = nav
+                                .next_volume_label
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_string)
+                                .unwrap_or_else(|| "Next Volume".to_string());
                             (
-                                format!("Finished: {cur_title} → Next: {label}"),
+                                format!("Finished: {cur_title} → Next: {next_label}"),
                                 id,
-                                format!("Open Next ({label}) →"),
+                                format!("Open Next ({next_label}) →"),
                             )
                         }
                         ComicTransitionCard::PrevChapter => {
                             let id = nav.prev_book_id?;
+                            let prev_label = nav
+                                .prev_volume_label
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_string)
+                                .unwrap_or_else(|| "Previous Volume".to_string());
                             (
-                                format!("Start of {cur_title} ← Previous: {label}"),
+                                format!("Start of {cur_title} ← Previous: {prev_label}"),
                                 id,
-                                format!("← Open Previous ({label})"),
+                                format!("← Open Previous ({prev_label})"),
                             )
                         }
                     };

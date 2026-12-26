@@ -2139,6 +2139,10 @@ pub struct ComicSeriesNavDto {
     pub next_book_id: Option<i64>,
     #[serde(default)]
     pub volume_label: Option<String>,
+    #[serde(default)]
+    pub prev_volume_label: Option<String>,
+    #[serde(default)]
+    pub next_volume_label: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -2742,7 +2746,7 @@ mod tests {
                 ],
                 "reading_direction": "rtl",
                 "is_webtoon_hint": false,
-                "series_nav": {"series_name": "Blade", "prev_book_id": 41, "next_book_id": 43, "volume_label": "Ch. 43"}
+                "series_nav": {"series_name": "Blade", "prev_book_id": 41, "next_book_id": 43, "volume_label": "Vol. 42", "prev_volume_label": "Vol. 41", "next_volume_label": "Vol. 43"}
             }"#,
         )
         .expect("ComicManifestDto should deserialize");
@@ -2750,6 +2754,27 @@ mod tests {
         assert_eq!(manifest.pages.len(), 2);
         assert!(manifest.pages[1].is_landscape);
         assert_eq!(manifest.series_nav.as_ref().and_then(|n| n.next_book_id), Some(43));
+        assert_eq!(
+            manifest
+                .series_nav
+                .as_ref()
+                .and_then(|n| n.prev_volume_label.as_deref()),
+            Some("Vol. 41")
+        );
+        assert_eq!(
+            manifest
+                .series_nav
+                .as_ref()
+                .and_then(|n| n.next_volume_label.as_deref()),
+            Some("Vol. 43")
+        );
+
+        let legacy_nav: ComicSeriesNavDto = serde_json::from_str(
+            r#"{"series_name": "Blade", "prev_book_id": 41, "next_book_id": 43, "volume_label": "Vol. 42"}"#,
+        )
+        .expect("legacy ComicSeriesNavDto should deserialize");
+        assert_eq!(legacy_nav.prev_volume_label, None);
+        assert_eq!(legacy_nav.next_volume_label, None);
 
         let req = ChapterStateRequestDto {
             is_read: Some(true),

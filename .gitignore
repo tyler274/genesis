@@ -9,8 +9,8 @@ __pycache__/
 *.pyc
 
 # Built web SPA assets (keep directory present for Tauri frontendDist)
-crates/calibre-web/dist/*
-!crates/calibre-web/dist/.gitkeep
+crates/genesis-web/dist/*
+!crates/genesis-web/dist/.gitkeep
 
 # Private/copyrighted books, comics, and audio
 *.m4b
@@ -33,6 +33,7 @@ crates/calibre-web/dist/*
 *.sqlite-wal
 *.sqlite-shm
 *.calibre-backup.db
+*.genesis-backup.db
 
 # Secrets, keys, and scratch files
 .env

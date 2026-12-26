@@ -1634,15 +1634,29 @@ impl<'a> SectionBuilder<'a> {
             && !node.has_descendant_matching(&|e| matches!(e.local_name.as_str(), "a" | "math"))
             && let Some(prev) = self.blocks.last() {
                 let value = node.iter_text().trim().to_string();
-                let lower_val = value.to_ascii_lowercase();
-                let is_ordinal = matches!(lower_val.as_str(), "st" | "nd" | "rd" | "th");
+                let lower_val = value.to_lowercase();
+                let is_prose_superscript = tag == "sup"
+                    && (matches!(
+                        lower_val.as_str(),
+                        "st" | "nd"
+                            | "rd"
+                            | "th"
+                            | "er"
+                            | "re"
+                            | "eme"
+                            | "ème"
+                            | "me"
+                            | "lle"
+                            | "jr"
+                            | "sr"
+                    ) || lower_val.ends_with('.'));
                 let base_match = if prev.kind != BlockKind::Equation {
                     ATOM_END_RE.find(&prev.text).map(|m| (m.start(), m.as_str().to_string()))
                 } else {
                     None
                 };
                 if !value.is_empty()
-                    && !is_ordinal
+                    && !is_prose_superscript
                     && (base_match.is_some() || prev.warning == "Unstructured notation")
                 {
                     let notation = format!("<{tag}>{value}</{tag}>");
@@ -2130,4 +2144,56 @@ fn hex_val(b: u8) -> Option<u8> {
 /// Helper to normalize runs of ASCII/Unicode whitespace.
 pub fn normalize_whitespace(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse_html(html: &str) -> Vec<Block> {
+        let mut inventory = Vec::new();
+        let chapters = markup_to_chapters(
+            vec![("chapter.xhtml".to_string(), MarkupInput::Parsed(parse_markup(html)))],
+            &HashMap::new(),
+            "en",
+            &mut inventory,
+        );
+        chapters.into_iter().flat_map(|c| c.blocks).collect()
+    }
+
+    #[test]
+    fn literary_superscripts_stay_prose() {
+        for (html, expected) in [
+            ("<p>M<sup>r.</sup> Bennet</p>", "Mr. Bennet"),
+            ("<p>M<sup>rs.</sup> Bennet</p>", "Mrs. Bennet"),
+            ("<p>The 1<sup>st</sup> chapter</p>", "The 1st chapter"),
+            ("<p>M<sup>me</sup> Bovary</p>", "Mme Bovary"),
+            ("<p>1<sup>er</sup> janvier</p>", "1er janvier"),
+            ("<p>2<sup>ème</sup> édition</p>", "2ème édition"),
+        ] {
+            let blocks = parse_html(html);
+            assert!(
+                blocks.iter().all(|b| b.kind != BlockKind::Equation),
+                "expected no Equation blocks for {html}, got {blocks:?}"
+            );
+            let combined = crate::ir::chapter_text(&blocks);
+            assert_eq!(combined, expected, "unexpected text for {html}");
+        }
+    }
+
+    #[test]
+    fn math_sup_and_sub_remain_equations() {
+        for (html, expected_eq) in [
+            ("<p>x<sup>2</sup></p>", "x<sup>2</sup>"),
+            ("<p>a<sub>i</sub></p>", "a<sub>i</sub>"),
+        ] {
+            let blocks = parse_html(html);
+            assert!(
+                blocks
+                    .iter()
+                    .any(|b| b.kind == BlockKind::Equation && b.text == expected_eq),
+                "expected Equation block {expected_eq:?} for {html}, got {blocks:?}"
+            );
+        }
+    }
 }
