@@ -16,7 +16,7 @@ use calibre_formats::{
 use calibre_server::ai_api::{AiState, api_ai_put_config};
 use calibre_server::auth_db::AuthDb;
 use calibre_server::research_api::ResearchState;
-use calibre_server::{AppState, build_router};
+use calibre_server::{AppState, READABLE_FORMAT_PRIORITY, build_router};
 use calibre_studio::{BookDiscussBackend, BookDiscussRequest, BookDiscussResponse, StudioError};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
@@ -938,4 +938,110 @@ async fn lookup_validates_inputs_and_returns_offline_glossary_contract() {
         wiki["external_links"][0]["url"],
         "https://fr.wikipedia.org/wiki/Special:Search?search=Dune+novel"
     );
+}
+
+#[test]
+fn readable_format_priority_includes_expanded_formats() {
+    for fmt in ["AZW3", "MOBI", "PDF", "DOCX"] {
+        assert!(
+            READABLE_FORMAT_PRIORITY.contains(&fmt),
+            "READABLE_FORMAT_PRIORITY must include {fmt}; got {READABLE_FORMAT_PRIORITY:?}"
+        );
+    }
+    assert_eq!(READABLE_FORMAT_PRIORITY[0], "EPUB");
+}
+
+#[tokio::test]
+async fn parsed_book_cache_reuses_parse_and_invalidates_on_file_change() {
+    let fx = setup_fixture(true).await;
+    let auth = register_user(&fx.router, "alice", "reader-pw-1", None).await;
+    let id = fx.book_id;
+
+    assert_eq!(fx.state.parsed_books.parse_count(), 0);
+
+    // 1. Listing chapters parses the EPUB once.
+    let (status, _, list_bytes) = send(
+        &fx.router,
+        get_req(&format!("/api/books/{id}/chapters"), Some(&auth)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let list_json: Value = serde_json::from_slice(&list_bytes).unwrap();
+    assert_eq!(list_json["chapters"].as_array().unwrap().len(), 2);
+    assert_eq!(fx.state.parsed_books.parse_count(), 1);
+
+    // 2. Fetching chapter 0 and chapter 1 hits the cache (parse_count stays 1).
+    for ch_idx in [0usize, 1usize] {
+        let (status, _, ch_bytes) = send(
+            &fx.router,
+            get_req(&format!("/api/books/{id}/chapters/{ch_idx}"), Some(&auth)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let ch_json: Value = serde_json::from_slice(&ch_bytes).unwrap();
+        assert_eq!(ch_json["index"], ch_idx);
+        assert_eq!(fx.state.parsed_books.parse_count(), 1);
+    }
+
+    // 3. Modifying the EPUB on disk (size & mtime) invalidates the cache and triggers a re-parse.
+    let library = fx.state.current_library().await;
+    let book = library.get_book(id).await.expect("get book");
+    let epub_fmt = book
+        .formats
+        .iter()
+        .find(|f| f.format.eq_ignore_ascii_case("EPUB"))
+        .expect("epub format");
+    let epub_path = library.root().join(&book.path).join(&epub_fmt.path);
+
+    let updated_marker = "UPDATED_CHAPTER_MARKER_99182";
+    let updated_doc = Document::new(
+        "Alice's Reader Fixture",
+        "EPUB",
+        vec![
+            Chapter::from_blocks(
+                "Down the Rabbit-Hole",
+                vec![Block::new("u0", BlockKind::Paragraph, "ch0#0", updated_marker)],
+            ),
+            Chapter::from_blocks(
+                "The Pool of Tears",
+                vec![Block::new("u1", BlockKind::Paragraph, "ch1#0", "Updated pool chapter text with extra words.")],
+            ),
+            Chapter::from_blocks(
+                "A Caucus-Race",
+                vec![Block::new("u2", BlockKind::Paragraph, "ch2#0", "Brand new third chapter.")],
+            ),
+        ],
+    );
+    let updated_bytes = write_epub_bytes(&updated_doc).expect("write updated epub");
+    assert_ne!(
+        updated_bytes.len(),
+        fs::metadata(&epub_path).expect("old meta").len() as usize,
+        "updated EPUB should have a different byte length"
+    );
+    fs::write(&epub_path, &updated_bytes).expect("overwrite epub");
+
+    let (status, _, ch0_bytes) = send(
+        &fx.router,
+        get_req(&format!("/api/books/{id}/chapters/0"), Some(&auth)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let ch0_json: Value = serde_json::from_slice(&ch0_bytes).unwrap();
+    assert_eq!(ch0_json["total_chapters"], 3);
+    assert_eq!(
+        ch0_json["blocks"][0]["text"].as_str(),
+        Some(updated_marker)
+    );
+    assert_eq!(fx.state.parsed_books.parse_count(), 2);
+
+    // Subsequent fetch hits the refreshed cache entry.
+    let (status, _, ch2_bytes) = send(
+        &fx.router,
+        get_req(&format!("/api/books/{id}/chapters/2"), Some(&auth)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let ch2_json: Value = serde_json::from_slice(&ch2_bytes).unwrap();
+    assert_eq!(ch2_json["title"], "A Caucus-Race");
+    assert_eq!(fx.state.parsed_books.parse_count(), 2);
 }
