@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::Path;
+use std::sync::LazyLock;
 
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use argon2::Argon2;
@@ -688,6 +689,14 @@ pub fn hash_password(password: &str) -> Result<String, AuthDbError> {
         .map_err(|e| AuthDbError::PasswordHash(e.to_string()))
 }
 
+static DUMMY_PASSWORD_HASH: LazyLock<String> = LazyLock::new(|| {
+    let salt = SaltString::encode_b64(&[0x42u8; 16]).expect("valid static salt");
+    Argon2::default()
+        .hash_password(b"calibre-rs-dummy-timing-equalization", &salt)
+        .expect("dummy argon2id hash")
+        .to_string()
+});
+
 /// Verifies a plaintext password against a stored Argon2id PHC hash string.
 pub fn verify_password(password: &str, phc_hash: &str) -> bool {
     let Ok(parsed) = PasswordHash::new(phc_hash) else {
@@ -1067,6 +1076,9 @@ impl AuthDb {
             .one(&self.db)
             .await?
         else {
+            // Perform a constant-cost dummy Argon2id verify so unknown usernames
+            // do not return orders of magnitude faster than wrong-password checks.
+            let _ = verify_password(password, &DUMMY_PASSWORD_HASH);
             return Ok(None);
         };
         if verify_password(password, &model.password_hash) {

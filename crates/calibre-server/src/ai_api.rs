@@ -18,10 +18,8 @@ use tokio::sync::RwLock;
 use voicebox_core::ProfileStore;
 
 use crate::auth::AuthenticatedUser;
-use crate::{
-    ApiError, AppState, require_admin_if_auth_enabled, validate_http_url_no_metadata,
-    validate_safe_fs_path,
-};
+use crate::security::validate_outbound_url;
+use crate::{ApiError, AppState, require_admin_if_auth_enabled, validate_safe_fs_path};
 
 const AI_CONFIG_FILENAME: &str = "ai_config.json";
 
@@ -168,7 +166,10 @@ pub async fn api_ai_put_config(
 ) -> Result<Json<AiRuntimeConfig>, ApiError> {
     cfg.validate()
         .map_err(|e| ApiError::bad_request(format!("invalid AI config: {e}")))?;
-    validate_http_url_no_metadata(&cfg.ollama_url, "ollama_url")?;
+    validate_outbound_url(&cfg.ollama_url)?;
+    if let Some(ref cover_gen_url) = cfg.cover_gen_url {
+        validate_outbound_url(cover_gen_url)?;
+    }
     validate_safe_fs_path(Path::new(&cfg.voicebox_data_dir), "voicebox_data_dir")?;
 
     state

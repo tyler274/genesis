@@ -15,10 +15,12 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::auth_db::{AuthDb, AuthDbError, ReadingPositionRecord, UpsertPositionInput, UserInfo, hash_token};
+use crate::security::{AuthRateLimiter, too_many_requests_response};
 use crate::{ApiError, AppState};
 
 pub const SESSION_COOKIE_NAME: &str = "calibre_session";
 const SESSION_TTL_HOURS: i64 = 24 * 7;
+const MIN_PASSWORD_LEN: usize = 8;
 
 /// Claims encoded in signed HS256 JWT tokens.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -265,11 +267,33 @@ pub async fn auth_middleware(
     let opds = is_opds_path(&path);
     let protected = state.auth_required && ((is_api_path(&path) && !is_public_api_path(&path)) || opds);
 
-    if let Some(auth_db) = state.auth_db.as_deref()
-        && let Some(principal) = resolve_principal(auth_db, req.headers(), opds).await
-    {
-        req.extensions_mut().insert(principal);
-        return next.run(req).await;
+    if let Some(auth_db) = state.auth_db.as_deref() {
+        if let Some(principal) = resolve_principal(auth_db, req.headers(), false).await {
+            req.extensions_mut().insert(principal);
+            return next.run(req).await;
+        }
+        if opds
+            && let Some((username, password)) = extract_basic_credentials(req.headers())
+        {
+            let client_ip = AuthRateLimiter::client_ip_from_extensions(req.extensions());
+            let rate_key = AuthRateLimiter::key(&username, client_ip);
+            if let Err(retry_after) = state.auth_rate_limiter.check(&rate_key) {
+                return too_many_requests_response(retry_after);
+            }
+            match auth_db.verify_credentials(&username, &password).await {
+                Ok(Some(user)) => {
+                    state.auth_rate_limiter.reset(&rate_key);
+                    req.extensions_mut().insert(AuthenticatedUser {
+                        user,
+                        session_token_hash: None,
+                    });
+                    return next.run(req).await;
+                }
+                Ok(None) | Err(_) => {
+                    state.auth_rate_limiter.record_failure(&rate_key);
+                }
+            }
+        }
     }
 
     if protected {
@@ -321,6 +345,9 @@ pub async fn api_auth_register(
         }
         body.role.unwrap_or_else(|| "member".to_string())
     };
+    if body.password.len() < MIN_PASSWORD_LEN {
+        return Err(ApiError::bad_request("password must be at least 8 characters"));
+    }
 
     let user = auth_db
         .create_user(username, &body.password, &role)
@@ -341,12 +368,23 @@ pub async fn api_auth_register(
 /// `POST /api/auth/login` — verifies Argon2id password and issues signed JWT + HttpOnly cookie.
 pub async fn api_auth_login(
     State(state): State<AppState>,
-    Json(body): Json<LoginRequest>,
+    req: Request,
 ) -> Result<Response, ApiError> {
     let auth_db = require_auth_db(&state)?;
+    let client_ip = AuthRateLimiter::client_ip_from_extensions(req.extensions());
+    let bytes = axum::body::to_bytes(req.into_body(), 64 * 1024)
+        .await
+        .map_err(|e| ApiError::bad_request(format!("failed to read login body: {e}")))?;
+    let body: LoginRequest = serde_json::from_slice(&bytes)
+        .map_err(|e| ApiError::bad_request(format!("invalid JSON body: {e}")))?;
     let username = body.username.trim();
     if username.is_empty() || body.password.is_empty() {
         return Err(ApiError::bad_request("username and password are required"));
+    }
+
+    let rate_key = AuthRateLimiter::key(username, client_ip);
+    if let Err(retry_after) = state.auth_rate_limiter.check(&rate_key) {
+        return Ok(too_many_requests_response(retry_after));
     }
 
     let Some(user) = auth_db
@@ -354,8 +392,11 @@ pub async fn api_auth_login(
         .await
         .map_err(map_auth_err)?
     else {
+        state.auth_rate_limiter.record_failure(&rate_key);
         return Err(ApiError::unauthorized("invalid username or password"));
     };
+
+    state.auth_rate_limiter.reset(&rate_key);
 
     let (token, token_hash, expires_at) = issue_jwt(auth_db, &user)?;
     auth_db

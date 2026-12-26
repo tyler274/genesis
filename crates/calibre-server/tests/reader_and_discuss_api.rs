@@ -526,7 +526,7 @@ async fn book_cover_returns_image_bytes_when_present_and_404_when_absent() {
 async fn annotations_crud_lifecycle_export_md_and_user_isolation() {
     let fx = setup_fixture(true).await;
     let alice = register_user(&fx.router, "alice", "alice-pw", None).await;
-    let bob = register_user(&fx.router, "bob", "bob-pw", Some(&alice)).await;
+    let bob = register_user(&fx.router, "bob", "bob-pw-1234", Some(&alice)).await;
     let id = fx.book_id;
     let base_uri = format!("/api/books/{id}/annotations");
 

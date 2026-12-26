@@ -17,10 +17,8 @@ use uuid::Uuid;
 
 use crate::auth::AuthenticatedUser;
 use crate::auth_db::{AuthDb, CreateMediaServerInput, MediaServerConnectionRecord};
-use crate::{
-    ApiError, AppState, require_admin_user_if_auth_enabled, validate_http_url_no_metadata,
-    validate_safe_fs_path,
-};
+use crate::security::validate_outbound_url;
+use crate::{ApiError, AppState, require_admin_user_if_auth_enabled, validate_safe_fs_path};
 
 /// Public projection of a media server connection (NEVER exposes raw `api_token`).
 #[derive(Debug, Clone, Serialize)]
@@ -149,7 +147,7 @@ fn to_dto(rec: MediaServerConnectionRecord) -> MediaServerDto {
 }
 
 fn to_config(rec: &MediaServerConnectionRecord) -> Result<MediaServerConfig, ApiError> {
-    validate_http_url_no_metadata(&rec.base_url, "base_url")?;
+    validate_outbound_url(&rec.base_url)?;
     let kind = MediaServerKind::from_str(&rec.kind)
         .map_err(|e| ApiError::bad_request(e.to_string()))?;
     Ok(MediaServerConfig {
@@ -213,7 +211,7 @@ pub async fn api_create_media_server(
     if name.is_empty() || base_url.is_empty() {
         return Err(ApiError::bad_request("name and base_url are required"));
     }
-    validate_http_url_no_metadata(&base_url, "base_url")?;
+    validate_outbound_url(&base_url)?;
     let kind = MediaServerKind::from_str(&payload.kind)
         .map_err(|e| ApiError::bad_request(e.to_string()))?;
 

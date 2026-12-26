@@ -19,9 +19,11 @@ use crate::formats::BookFormat;
 use crate::ir::{Block, BlockKind, Chapter, CoverageStatus, Document, SourceItem};
 use crate::markup::escape_xml;
 
-pub(crate) const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
+pub(crate) const MAX_ENTRY_BYTES: u64 = 64 * 1024 * 1024;
+pub(crate) const MAX_TOTAL_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
+pub(crate) const MAX_IMAGE_BYTES: u64 = MAX_ENTRY_BYTES;
 pub(crate) const MAX_XML_BYTES: u64 = 4 * 1024 * 1024;
-const MAX_ARCHIVE_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_ARCHIVE_BYTES: u64 = MAX_TOTAL_ARCHIVE_BYTES;
 const MAX_TAR_ENTRIES: usize = 20_000;
 const HEADER_SNIFF_INITIAL_BYTES: u64 = 64 * 1024;
 const HEADER_SNIFF_MAX_BYTES: u64 = 2 * 1024 * 1024;
@@ -886,13 +888,62 @@ fn read_zip_prefix(
     archive: &mut ZipArchive<Cursor<&[u8]>>,
     name: &str,
     limit: u64,
+    total_read: &mut u64,
 ) -> Result<Vec<u8>> {
+    let remaining = MAX_TOTAL_ARCHIVE_BYTES.saturating_sub(*total_read);
+    if remaining == 0 {
+        return Err(FormatError::InvalidFormat(format!(
+            "CBZ archive cumulative decompressed size exceeds {MAX_TOTAL_ARCHIVE_BYTES} bytes"
+        )));
+    }
+    let effective = limit.min(remaining);
     let entry = archive
         .by_name(name)
         .map_err(|e| FormatError::Zip(format!("missing CBZ entry `{name}`: {e}")))?;
-    let cap = limit.min(entry.size());
+    let cap = effective.min(entry.size());
     let mut buf = Vec::with_capacity(cap.min(64 * 1024) as usize);
-    entry.take(limit).read_to_end(&mut buf)?;
+    entry.take(effective).read_to_end(&mut buf)?;
+    *total_read = total_read.saturating_add(buf.len() as u64);
+    Ok(buf)
+}
+
+pub(crate) fn read_zip_entry_budgeted(
+    archive: &mut ZipArchive<Cursor<&[u8]>>,
+    name: &str,
+    per_entry_limit: u64,
+    total_read: &mut u64,
+    max_total_bytes: u64,
+    context: &str,
+) -> Result<Vec<u8>> {
+    let remaining = max_total_bytes.saturating_sub(*total_read);
+    let entry = archive
+        .by_name(name)
+        .map_err(|e| FormatError::Zip(format!("missing {context} entry `{name}`: {e}")))?;
+    if entry.size() > per_entry_limit {
+        return Err(FormatError::InvalidFormat(format!(
+            "{context} entry `{name}` exceeds {per_entry_limit} bytes"
+        )));
+    }
+    if entry.size() > remaining {
+        return Err(FormatError::InvalidFormat(format!(
+            "{context} archive cumulative decompressed size exceeds {max_total_bytes} bytes"
+        )));
+    }
+    let effective_limit = per_entry_limit.min(remaining);
+    let mut buf = Vec::with_capacity(entry.size().min(1024 * 1024) as usize);
+    entry.take(effective_limit.saturating_add(1)).read_to_end(&mut buf)?;
+    let read_len = buf.len() as u64;
+    if read_len > per_entry_limit {
+        return Err(FormatError::InvalidFormat(format!(
+            "{context} entry `{name}` decompressed past per-entry limit of {per_entry_limit} bytes"
+        )));
+    }
+    if read_len > remaining {
+        return Err(FormatError::InvalidFormat(format!(
+            "{context} archive decompressed past cumulative limit of {max_total_bytes} bytes"
+        )));
+    }
+    *total_read = total_read.saturating_add(read_len);
     Ok(buf)
 }
 
@@ -901,22 +952,15 @@ pub(crate) fn read_zip_entry_capped(
     name: &str,
     limit: u64,
 ) -> Result<Vec<u8>> {
-    let entry = archive
-        .by_name(name)
-        .map_err(|e| FormatError::Zip(format!("missing CBZ entry `{name}`: {e}")))?;
-    if entry.size() > limit {
-        return Err(FormatError::InvalidFormat(format!(
-            "CBZ entry `{name}` exceeds {limit} bytes"
-        )));
-    }
-    let mut buf = Vec::with_capacity(entry.size().min(4 * 1024 * 1024) as usize);
-    entry.take(limit + 1).read_to_end(&mut buf)?;
-    if buf.len() as u64 > limit {
-        return Err(FormatError::InvalidFormat(format!(
-            "CBZ entry `{name}` decompressed past limit"
-        )));
-    }
-    Ok(buf)
+    let mut total_read = 0u64;
+    read_zip_entry_budgeted(
+        archive,
+        name,
+        limit,
+        &mut total_read,
+        MAX_TOTAL_ARCHIVE_BYTES,
+        "CBZ",
+    )
 }
 
 pub(crate) fn collect_cbz_entries(
@@ -952,13 +996,14 @@ pub(crate) fn collect_cbz_entries(
 fn sniff_zip_image_dims(
     archive: &mut ZipArchive<Cursor<&[u8]>>,
     entry_name: &str,
+    total_read: &mut u64,
 ) -> Option<(u32, u32)> {
-    let head = read_zip_prefix(archive, entry_name, HEADER_SNIFF_INITIAL_BYTES).ok()?;
+    let head = read_zip_prefix(archive, entry_name, HEADER_SNIFF_INITIAL_BYTES, total_read).ok()?;
     if let Some(dims) = sniff_image_dimensions(&head) {
         return Some(dims);
     }
     if head.len() as u64 == HEADER_SNIFF_INITIAL_BYTES && head.starts_with(&[0xFF, 0xD8]) {
-        let bigger = read_zip_prefix(archive, entry_name, HEADER_SNIFF_MAX_BYTES).ok()?;
+        let bigger = read_zip_prefix(archive, entry_name, HEADER_SNIFF_MAX_BYTES, total_read).ok()?;
         return sniff_image_dimensions(&bigger);
     }
     None
@@ -968,16 +1013,23 @@ fn inspect_cbz_bytes(bytes: &[u8]) -> Result<ComicArchiveManifest> {
     let mut archive = ZipArchive::new(Cursor::new(bytes))
         .map_err(|e| FormatError::Zip(format!("invalid CBZ archive: {e}")))?;
     let (ci_name, pages) = collect_cbz_entries(&mut archive)?;
+    let mut total_read = 0u64;
     let info = if let Some(name) = ci_name {
-        read_zip_entry_capped(&mut archive, &name, MAX_XML_BYTES)
-            .map(|raw| parse_comic_info_xml(&raw))
-            .unwrap_or_default()
+        let raw = read_zip_entry_budgeted(
+            &mut archive,
+            &name,
+            MAX_XML_BYTES,
+            &mut total_read,
+            MAX_TOTAL_ARCHIVE_BYTES,
+            "CBZ",
+        )?;
+        parse_comic_info_xml(&raw)
     } else {
         ComicInfoMetadata::default()
     };
     let mut pages_raw = Vec::with_capacity(pages.len());
     for (name, mime) in pages {
-        let dims = sniff_zip_image_dims(&mut archive, &name);
+        let dims = sniff_zip_image_dims(&mut archive, &name, &mut total_read);
         pages_raw.push((name, mime, dims));
     }
     Ok(build_manifest("CBZ", info, pages_raw))

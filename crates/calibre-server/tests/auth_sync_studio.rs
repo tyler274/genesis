@@ -239,7 +239,7 @@ async fn auth_register_login_cookie_bearer_401_and_logout_flow() {
         json_req(
             Method::POST,
             "/api/auth/register",
-            json!({ "username": "intruder", "password": "pw" }),
+            json!({ "username": "intruder", "password": "pw-test-1234" }),
             None,
         ),
     )
@@ -268,7 +268,7 @@ async fn auth_register_login_cookie_bearer_401_and_logout_flow() {
         json_req(
             Method::POST,
             "/api/auth/register",
-            json!({ "username": "charlie", "password": "pw" }),
+            json!({ "username": "charlie", "password": "pw-test-1234" }),
             Some(&format!("Bearer {bob_token}")),
         ),
     )
@@ -440,7 +440,7 @@ async fn whispersync_position_roundtrip_and_monotonic_guard() {
         json_req(
             Method::POST,
             "/api/auth/register",
-            json!({ "username": "alice", "password": "pw1" }),
+            json!({ "username": "alice", "password": "pw1-test-1234" }),
             None,
         ),
     )
@@ -455,7 +455,7 @@ async fn whispersync_position_roundtrip_and_monotonic_guard() {
         json_req(
             Method::POST,
             "/api/auth/register",
-            json!({ "username": "bob", "password": "pw2" }),
+            json!({ "username": "bob", "password": "pw2-test-1234" }),
             Some(&format!("Bearer {alice_tok}")),
         ),
     )
@@ -985,7 +985,7 @@ async fn spa_static_hosting_and_api_404_isolation() {
         json_req(
             Method::POST,
             "/api/auth/register",
-            json!({ "username": "spa-user", "password": "pw" }),
+            json!({ "username": "spa-user", "password": "pw-test-1234" }),
             None,
         ),
     )

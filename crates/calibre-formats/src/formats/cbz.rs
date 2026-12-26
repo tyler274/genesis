@@ -9,8 +9,8 @@ use zip::ZipArchive;
 
 use crate::error::{FormatError, Result};
 use crate::formats::comics::{
-    MAX_IMAGE_BYTES, MAX_XML_BYTES, ComicInfoMetadata, build_comic_document, collect_cbz_entries,
-    parse_comic_info_xml, read_zip_entry_capped,
+    MAX_IMAGE_BYTES, MAX_TOTAL_ARCHIVE_BYTES, MAX_XML_BYTES, ComicInfoMetadata,
+    build_comic_document, collect_cbz_entries, parse_comic_info_xml, read_zip_entry_budgeted,
 };
 use crate::formats::pdf::OcrHook;
 use crate::ir::Document;
@@ -23,8 +23,19 @@ pub fn extract_cbz_cover(bytes: &[u8]) -> Option<(String, Vec<u8>)> {
     if pages.is_empty() {
         return None;
     }
+    let mut total_read = 0u64;
     let info = ci_name
-        .and_then(|name| read_zip_entry_capped(&mut archive, &name, MAX_XML_BYTES).ok())
+        .and_then(|name| {
+            read_zip_entry_budgeted(
+                &mut archive,
+                &name,
+                MAX_XML_BYTES,
+                &mut total_read,
+                MAX_TOTAL_ARCHIVE_BYTES,
+                "CBZ",
+            )
+            .ok()
+        })
         .map(|raw| parse_comic_info_xml(&raw))
         .unwrap_or_default();
     let cover_idx = info
@@ -32,7 +43,15 @@ pub fn extract_cbz_cover(bytes: &[u8]) -> Option<(String, Vec<u8>)> {
         .filter(|&idx| idx < pages.len())
         .unwrap_or(0);
     let (name, mime) = &pages[cover_idx];
-    let data = read_zip_entry_capped(&mut archive, name, MAX_IMAGE_BYTES).ok()?;
+    let data = read_zip_entry_budgeted(
+        &mut archive,
+        name,
+        MAX_IMAGE_BYTES,
+        &mut total_read,
+        MAX_TOTAL_ARCHIVE_BYTES,
+        "CBZ",
+    )
+    .ok()?;
     Some(((*mime).to_string(), data))
 }
 
@@ -47,10 +66,17 @@ pub fn parse_cbz_bytes(
 
     let (comic_info_name, pages) = collect_cbz_entries(&mut archive)?;
 
+    let mut total_read = 0u64;
     let info = if let Some(name) = comic_info_name {
-        read_zip_entry_capped(&mut archive, &name, MAX_XML_BYTES)
-            .map(|raw| parse_comic_info_xml(&raw))
-            .unwrap_or_default()
+        let raw = read_zip_entry_budgeted(
+            &mut archive,
+            &name,
+            MAX_XML_BYTES,
+            &mut total_read,
+            MAX_TOTAL_ARCHIVE_BYTES,
+            "CBZ",
+        )?;
+        parse_comic_info_xml(&raw)
     } else {
         ComicInfoMetadata::default()
     };
@@ -65,9 +91,15 @@ pub fn parse_cbz_bytes(
         .front_cover_index()
         .filter(|&idx| idx < pages.len())
         .unwrap_or(0);
-    let cover_image = read_zip_entry_capped(&mut archive, &pages[cover_idx].0, MAX_IMAGE_BYTES)
-        .ok()
-        .map(|data| (pages[cover_idx].1.to_string(), data));
+    let cover_data = read_zip_entry_budgeted(
+        &mut archive,
+        &pages[cover_idx].0,
+        MAX_IMAGE_BYTES,
+        &mut total_read,
+        MAX_TOTAL_ARCHIVE_BYTES,
+        "CBZ",
+    )?;
+    let cover_image = Some((pages[cover_idx].1.to_string(), cover_data));
 
     build_comic_document("CBZ", "cbz", source_name, info, &pages, cover_image, bytes, ocr_hook)
 }
