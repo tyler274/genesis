@@ -3,7 +3,6 @@
 use std::cmp::Ordering;
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::path::Path;
-use std::str::FromStr;
 
 use libsqlite3_sys::{
     SQLITE_DETERMINISTIC, SQLITE_OK, SQLITE_TRANSIENT, SQLITE_UTF8, sqlite3, sqlite3_context,
@@ -21,7 +20,8 @@ use crate::text::{author_to_author_sort, title_sort};
 /// (`title_sort`, `author_to_author_sort`, `uuid4`, `books_list_filter`) and `PYNOCASE`
 /// collation registered on every pooled connection.
 pub async fn connect_sqlite(db_path: &Path, create_if_missing: bool) -> Result<DatabaseConnection> {
-    let options = SqliteConnectOptions::from_str(&format!("sqlite://{}", db_path.display()))?
+    let options = SqliteConnectOptions::new()
+        .filename(db_path)
         .create_if_missing(create_if_missing)
         .journal_mode(SqliteJournalMode::Delete)
         .foreign_keys(true)

@@ -597,3 +597,30 @@ fn binary_search_seek_latency_50k_spans() {
     );
     assert!(avg_index_ns < 50_000, "binary search seek too slow: {avg_index_ns} ns");
 }
+
+#[test]
+fn durable_paths_stay_compact_under_windows_max_path() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let profile_dir = tmp.path().join("profile");
+    let cache_root = tmp.path().join("wav-cache");
+    fs::create_dir_all(&cache_root).expect("create cache");
+    let state_root = state_dir_for_workspace(&profile_dir, &cache_root);
+    let book = BookKey::with_fingerprint("lib-1111", "book-2222", "src-fp-abcd");
+    let digest = sha256_bytes(b"mastered-m4b-bytes-faithful-v1");
+
+    let ev = evidence_path(&state_root, &book, Edition::Faithful, &digest);
+    let idx = index_path(&state_root, &book, Edition::Faithful, &digest);
+    let ev_rel = ev.strip_prefix(&profile_dir).expect("under profile_dir");
+    let idx_rel = idx.strip_prefix(&profile_dir).expect("under profile_dir");
+
+    assert!(
+        ev_rel.to_string_lossy().len() < 160,
+        "evidence suffix too long for Windows MAX_PATH: {}",
+        ev_rel.display()
+    );
+    assert!(
+        idx_rel.to_string_lossy().len() < 160,
+        "index suffix too long for Windows MAX_PATH: {}",
+        idx_rel.display()
+    );
+}

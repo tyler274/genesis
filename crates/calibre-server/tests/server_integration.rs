@@ -1,6 +1,7 @@
 #![deny(warnings)]
 
 use std::fs;
+#[cfg(unix)]
 use std::path::Path;
 
 use axum::Router;

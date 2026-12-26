@@ -7,6 +7,9 @@
 [![SeaORM](https://img.shields.io/badge/SeaORM-2.0%20sqlx--sqlite-c98cff?style=for-the-badge&labelColor=2e1e48)](crates/calibre-db)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-f5d69b?style=for-the-badge&labelColor=2e1e48)](https://www.gnu.org/licenses/gpl-3.0.en.html)
 [![Elysian Stack](https://img.shields.io/badge/Elysian%20Stack-Genesis-e2ba6f?style=for-the-badge&labelColor=2e1e48)](https://github.com/tyler274/genesis)
+[![CI](https://github.com/tyler274/genesis/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/tyler274/genesis/actions/workflows/ci.yml)
+[![Cross-OS E2E](https://github.com/tyler274/genesis/actions/workflows/e2e-cross-os.yml/badge.svg?branch=main)](https://github.com/tyler274/genesis/actions/workflows/e2e-cross-os.yml)
+[![Skills Drift](https://github.com/tyler274/genesis/actions/workflows/skills-drift.yml/badge.svg?branch=main)](https://github.com/tyler274/genesis/actions/workflows/skills-drift.yml)
 
 <sub>**Elysian Stack:** [Elysian-Realm](https://github.com/tyler274/elysian-realm) · [Elysia](https://github.com/tyler274/Elysia) · [PhiLia093](https://github.com/tyler274/PhiLia093) · [ElyLD](https://github.com/tyler274/ElyLD) · [ElyMalloc](https://github.com/tyler274/ElyMalloc) · [Elysian Studio](https://github.com/tyler274/elysian-studio) · [Irontomb](https://github.com/tyler274/irontomb) · [Genesis](https://github.com/tyler274/genesis) · [Voicebox-RS](https://github.com/tyler274/voicebox-rs)</sub>
 
