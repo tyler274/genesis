@@ -142,11 +142,14 @@ impl Drop for TempBackupFileCleanup {
 
 /// `GET /api/migrate/discover` — read-only discovery of existing Python Calibre libraries.
 pub async fn api_migrate_discover(
+    State(state): State<AppState>,
+    user: Option<Extension<AuthenticatedUser>>,
     Query(query): Query<DiscoverQuery>,
-) -> Json<DiscoverLibrariesResponse> {
+) -> Result<Json<DiscoverLibrariesResponse>, ApiError> {
+    require_admin_if_auth_enabled(&state, user.as_ref())?;
     let libraries =
         discover_python_calibre_libraries(query.home.as_deref(), query.config.as_deref()).await;
-    Json(DiscoverLibrariesResponse { libraries })
+    Ok(Json(DiscoverLibrariesResponse { libraries }))
 }
 
 /// `POST /api/migrate/plan` — builds a zero-mutation migration dry-run plan.
@@ -272,7 +275,11 @@ pub async fn api_backup_create(
 
 /// `GET /api/library/backup/download` — generates a fresh temp `.calibre-backup.db`
 /// (including state & voices, secrets excluded) and streams it as a download.
-pub async fn api_backup_download(State(state): State<AppState>) -> Result<Response, ApiError> {
+pub async fn api_backup_download(
+    State(state): State<AppState>,
+    user: Option<Extension<AuthenticatedUser>>,
+) -> Result<Response, ApiError> {
+    require_admin_if_auth_enabled(&state, user.as_ref())?;
     let tmp_path = std::env::temp_dir().join(format!(
         "genesis-backup-dl-{}.calibre-backup.db",
         Uuid::new_v4()

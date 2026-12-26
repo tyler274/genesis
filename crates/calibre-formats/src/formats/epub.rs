@@ -1,18 +1,17 @@
 //! Pure-Rust EPUB 2/3 parser (ZIP + OPF manifest/spine + NCX/NAV TOC + XHTML/MathML).
 
 use std::collections::{HashMap, HashSet};
-use std::io::{Cursor, Read};
+use std::io::Cursor;
 use std::path::Path;
 
 use zip::ZipArchive;
 
 use crate::error::{FormatError, Result};
+use crate::formats::comics::{MAX_ENTRY_BYTES, MAX_TOTAL_ARCHIVE_BYTES, read_zip_entry_budgeted};
 use crate::ir::{CoverageStatus, Document, SourceItem};
 use crate::markup::{
     Element, MarkupInput, collect_notices, markup_to_chapters, parse_markup, resolve_href,
 };
-
-const MAX_ENTRY_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 struct ManifestItem {
@@ -21,28 +20,26 @@ struct ManifestItem {
     properties: HashSet<String>,
 }
 
-fn read_zip_entry(archive: &mut ZipArchive<Cursor<&[u8]>>, name: &str) -> Result<Vec<u8>> {
-    let entry = archive
-        .by_name(name)
-        .map_err(|e| FormatError::Zip(format!("missing entry `{name}`: {e}")))?;
-    if entry.size() > MAX_ENTRY_BYTES {
-        return Err(FormatError::InvalidFormat(format!(
-            "EPUB entry `{name}` exceeds {MAX_ENTRY_BYTES} bytes"
-        )));
-    }
-    let mut buf = Vec::with_capacity(entry.size().min(1024 * 1024) as usize);
-    entry.take(MAX_ENTRY_BYTES + 1).read_to_end(&mut buf)?;
-    if buf.len() as u64 > MAX_ENTRY_BYTES {
-        return Err(FormatError::InvalidFormat(format!(
-            "EPUB entry `{name}` decompressed past size limit"
-        )));
-    }
-    Ok(buf)
+fn read_zip_entry(
+    archive: &mut ZipArchive<Cursor<&[u8]>>,
+    name: &str,
+    total_read: &mut u64,
+) -> Result<Vec<u8>> {
+    read_zip_entry_budgeted(
+        archive,
+        name,
+        MAX_ENTRY_BYTES,
+        total_read,
+        MAX_TOTAL_ARCHIVE_BYTES,
+        "EPUB",
+    )
 }
 
-fn check_encryption(archive: &mut ZipArchive<Cursor<&[u8]>>) -> Result<()> {
-    let Ok(bytes) = read_zip_entry(archive, "META-INF/encryption.xml") else {
-        return Ok(());
+fn check_encryption(archive: &mut ZipArchive<Cursor<&[u8]>>, total_read: &mut u64) -> Result<()> {
+    let bytes = match read_zip_entry(archive, "META-INF/encryption.xml", total_read) {
+        Ok(b) => b,
+        Err(e @ FormatError::InvalidFormat(_)) => return Err(e),
+        Err(_) => return Ok(()),
     };
     let xml = String::from_utf8_lossy(&bytes);
     let dom = parse_markup(&xml);
@@ -129,10 +126,11 @@ fn extract_ncx_anchors(
 pub fn parse_epub_bytes(bytes: &[u8], source_name: &str) -> Result<Document> {
     let mut archive = ZipArchive::new(Cursor::new(bytes))
         .map_err(|e| FormatError::Zip(format!("invalid EPUB archive `{source_name}`: {e}")))?;
+    let mut total_read = 0u64;
 
-    check_encryption(&mut archive)?;
+    check_encryption(&mut archive, &mut total_read)?;
 
-    let container_bytes = read_zip_entry(&mut archive, "META-INF/container.xml")?;
+    let container_bytes = read_zip_entry(&mut archive, "META-INF/container.xml", &mut total_read)?;
     let container_xml = String::from_utf8_lossy(&container_bytes);
     let container_dom = parse_markup(&container_xml);
     let opf_path = container_dom
@@ -141,7 +139,7 @@ pub fn parse_epub_bytes(bytes: &[u8], source_name: &str) -> Result<Document> {
         .map(str::to_string)
         .ok_or_else(|| FormatError::InvalidFormat("missing rootfile full-path in container.xml".into()))?;
 
-    let opf_bytes = read_zip_entry(&mut archive, &opf_path)?;
+    let opf_bytes = read_zip_entry(&mut archive, &opf_path, &mut total_read)?;
     let opf_xml = String::from_utf8_lossy(&opf_bytes);
     let opf_dom = parse_markup(&opf_xml);
 
@@ -237,12 +235,15 @@ pub fn parse_epub_bytes(bytes: &[u8], source_name: &str) -> Result<Document> {
             })
             .map(|(_, mi)| mi.clone());
     }
-    let cover_image = cover_image_item.and_then(|mi| {
-        read_zip_entry(&mut archive, &mi.href)
-            .ok()
-            .filter(|data| !data.is_empty())
-            .map(|data| (mi.media_type, data))
-    });
+    let cover_image = match cover_image_item {
+        Some(mi) => match read_zip_entry(&mut archive, &mi.href, &mut total_read) {
+            Ok(data) if !data.is_empty() => Some((mi.media_type, data)),
+            Ok(_) => None,
+            Err(e @ FormatError::InvalidFormat(_)) => return Err(e),
+            Err(_) => None,
+        },
+        None => None,
+    };
 
     // Guide cover references.
     let mut cover_names: HashSet<String> = HashSet::new();
@@ -261,18 +262,26 @@ pub fn parse_epub_bytes(bytes: &[u8], source_name: &str) -> Result<Document> {
     // TOC anchors: prefer EPUB 3 NAV, fall back to EPUB 2 NCX.
     let mut anchors: HashMap<(String, String), String> = HashMap::new();
     for nav_name in &nav_names {
-        if let Ok(raw) = read_zip_entry(&mut archive, nav_name) {
-            let xml = String::from_utf8_lossy(&raw);
-            let dom = parse_markup(&xml);
-            extract_nav_anchors(&dom, nav_name, &mut anchors);
+        match read_zip_entry(&mut archive, nav_name, &mut total_read) {
+            Ok(raw) => {
+                let xml = String::from_utf8_lossy(&raw);
+                let dom = parse_markup(&xml);
+                extract_nav_anchors(&dom, nav_name, &mut anchors);
+            }
+            Err(e @ FormatError::InvalidFormat(_)) => return Err(e),
+            Err(_) => {}
         }
     }
     if anchors.is_empty() {
         for ncx_name in &ncx_names {
-            if let Ok(raw) = read_zip_entry(&mut archive, ncx_name) {
-                let xml = String::from_utf8_lossy(&raw);
-                let dom = parse_markup(&xml);
-                extract_ncx_anchors(&dom, ncx_name, &mut anchors);
+            match read_zip_entry(&mut archive, ncx_name, &mut total_read) {
+                Ok(raw) => {
+                    let xml = String::from_utf8_lossy(&raw);
+                    let dom = parse_markup(&xml);
+                    extract_ncx_anchors(&dom, ncx_name, &mut anchors);
+                }
+                Err(e @ FormatError::InvalidFormat(_)) => return Err(e),
+                Err(_) => {}
             }
         }
     }
@@ -349,7 +358,7 @@ pub fn parse_epub_bytes(bytes: &[u8], source_name: &str) -> Result<Document> {
                     MarkupInput::Error("Non-text spine document. Check the original.".into()),
                 ));
             } else {
-                let raw = read_zip_entry(&mut archive, &mitem.href)?;
+                let raw = read_zip_entry(&mut archive, &mitem.href, &mut total_read)?;
                 let text = String::from_utf8_lossy(&raw).replace('\0', "");
                 let dom = parse_markup(&text);
                 let mut bodies = Vec::new();
@@ -414,13 +423,15 @@ pub fn parse_epub_bytes(bytes: &[u8], source_name: &str) -> Result<Document> {
 /// Fast cover extraction from an EPUB archive without parsing XHTML spine documents.
 pub fn extract_epub_cover(bytes: &[u8]) -> Option<(String, Vec<u8>)> {
     let mut archive = ZipArchive::new(Cursor::new(bytes)).ok()?;
-    let container_bytes = read_zip_entry(&mut archive, "META-INF/container.xml").ok()?;
+    let mut total_read = 0u64;
+    let container_bytes =
+        read_zip_entry(&mut archive, "META-INF/container.xml", &mut total_read).ok()?;
     let container_dom = parse_markup(&String::from_utf8_lossy(&container_bytes));
     let opf_path = container_dom
         .find_first("rootfile")
         .and_then(|rf| rf.attr("full-path"))
         .map(str::to_string)?;
-    let opf_bytes = read_zip_entry(&mut archive, &opf_path).ok()?;
+    let opf_bytes = read_zip_entry(&mut archive, &opf_path, &mut total_read).ok()?;
     let opf_dom = parse_markup(&String::from_utf8_lossy(&opf_bytes));
     let mut manifest: HashMap<String, ManifestItem> = HashMap::new();
     let mut candidate: Option<ManifestItem> = None;
@@ -477,7 +488,7 @@ pub fn extract_epub_cover(bytes: &[u8]) -> Option<(String, Vec<u8>)> {
             .map(|(_, mi)| mi.clone());
     }
     let mi = candidate?;
-    let data = read_zip_entry(&mut archive, &mi.href).ok()?;
+    let data = read_zip_entry(&mut archive, &mi.href, &mut total_read).ok()?;
     if data.is_empty() {
         return None;
     }

@@ -232,7 +232,7 @@ async fn notes_and_library_switch_require_admin_when_auth_enabled() {
         Method::POST,
         "/api/auth/register",
         None,
-        Some(json!({ "username": "admin", "password": "pw1" })),
+        Some(json!({ "username": "admin", "password": "pw1-test-1234" })),
     )
     .await;
     assert_eq!(st, StatusCode::CREATED);
@@ -243,7 +243,7 @@ async fn notes_and_library_switch_require_admin_when_auth_enabled() {
         Method::POST,
         "/api/auth/register",
         Some(&admin_tok),
-        Some(json!({ "username": "reader", "password": "pw2", "role": "member" })),
+        Some(json!({ "username": "reader", "password": "pw2-test-1234", "role": "member" })),
     )
     .await;
     assert_eq!(st, StatusCode::CREATED);

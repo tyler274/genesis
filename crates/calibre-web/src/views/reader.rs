@@ -30,6 +30,7 @@ use wasm_bindgen::JsValue;
 use wasm_bindgen::closure::Closure;
 use web_sys::{Blob, BlobPropertyBag, HtmlAnchorElement, KeyboardEvent, RequestCredentials, Url};
 
+use crate::sanitize::{sanitize_mathml_html, sanitize_reader_html, sanitize_url};
 use crate::api_types::{
     AnnotationDto, BookRecordDto, BookSearchHitDto, ChapterBlockDto, ChapterContentDto,
     ChapterSummaryDto, CreateAnnotationRequest, DEFAULT_GEMINI_TRANSLATION_MODEL,
@@ -6049,7 +6050,9 @@ pub fn ReaderView() -> impl IntoView {
                             {match html_out {
                                 Some(h) if !h.trim().is_empty() => {
                                     let segs = calibre_i18n::parse_ruby_text(&h);
-                                    let safe_html = calibre_i18n::render_ruby_html(&segs, ruby_mode.get());
+                                    let safe_html = sanitize_reader_html(
+                                        &calibre_i18n::render_ruby_html(&segs, ruby_mode.get()),
+                                    );
                                     view! { <div style="font-size:1.05rem;line-height:2.1;" inner_html=safe_html></div> }.into_any()
                                 }
                                 _ => view! { <div style="font-size:1.05rem;line-height:2.0;">{res.translated_text}</div> }.into_any()
@@ -8314,7 +8317,7 @@ pub fn ReaderView() -> impl IntoView {
                                             let render_body = move || {
                                                 let dm = diacritic_mode.get();
                                                 let rm = ruby_mode.get();
-                                                let base_html = if text_only
+                                                let raw_base_html = if text_only
                                                     && dm == calibre_i18n::DiacriticDisplayMode::Full
                                                     && rm == calibre_i18n::RubyDisplayMode::ShowAbove
                                                     && let Some(ref html) = rich_html
@@ -8325,6 +8328,7 @@ pub fn ReaderView() -> impl IntoView {
                                                     let segs = calibre_i18n::parse_ruby_text(&filtered);
                                                     calibre_i18n::render_ruby_html(&segs, rm)
                                                 };
+                                                let base_html = sanitize_reader_html(&raw_base_html);
                                                 let anns = passage_anns.get();
                                                 let hl_html = if is_full_passage_highlight(&raw_text, &anns).is_some() {
                                                     base_html
@@ -8374,7 +8378,11 @@ pub fn ReaderView() -> impl IntoView {
                                                 "equation" => {
                                                     let mathml = block_meta.as_ref().and_then(|b| b.mathml.clone());
                                                     let tex = block_meta.as_ref().and_then(|b| b.tex.clone());
-                                                    if let Some(m) = mathml.filter(|s| !s.trim().is_empty()) {
+                                                    if let Some(m) = mathml
+                                                        .filter(|s| !s.trim().is_empty())
+                                                        .map(|s| sanitize_mathml_html(&s))
+                                                        .filter(|s| !s.trim().is_empty())
+                                                    {
                                                         view! {
                                                             <div class="passage-body reader-equation-el" inner_html=m></div>
                                                         }.into_any()
@@ -8394,7 +8402,10 @@ pub fn ReaderView() -> impl IntoView {
                                                     </div>
                                                 }.into_any(),
                                                 "figure" => {
-                                                    let href = block_meta.as_ref().and_then(|b| b.href.clone()).filter(|s| !s.trim().is_empty());
+                                                    let href = block_meta
+                                                        .as_ref()
+                                                        .and_then(|b| b.href.as_deref())
+                                                        .and_then(|s| sanitize_url(s, true));
                                                     let alt_text = iv.passage.text.clone();
                                                     view! {
                                                         <figure class="passage-body reader-figure-el">

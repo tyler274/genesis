@@ -8,6 +8,7 @@
 pub mod api_types;
 pub mod components;
 pub mod format;
+pub mod sanitize;
 pub mod tauri_bridge;
 
 #[cfg(target_arch = "wasm32")]

@@ -1,36 +1,32 @@
 //! Pure-Rust DOCX parser (ZIP `word/document.xml` headings, paragraphs, tables, notes, oMath flags).
 
-use std::io::{Cursor, Read};
+use std::io::Cursor;
 use std::path::Path;
 
 use zip::ZipArchive;
 
 use crate::error::{FormatError, Result};
+use crate::formats::comics::{MAX_ENTRY_BYTES, MAX_TOTAL_ARCHIVE_BYTES, read_zip_entry_budgeted};
 use crate::ir::{Block, BlockKind, Chapter, CoverageStatus, Document, SourceItem};
 use crate::markup::{Element, collect_notices, parse_markup};
-
-const MAX_XML_BYTES: u64 = 64 * 1024 * 1024;
 
 fn read_optional_entry(
     archive: &mut ZipArchive<Cursor<&[u8]>>,
     name: &str,
+    total_read: &mut u64,
 ) -> Result<Option<String>> {
-    let Ok(entry) = archive.by_name(name) else {
-        return Ok(None);
-    };
-    if entry.size() > MAX_XML_BYTES {
-        return Err(FormatError::InvalidFormat(format!(
-            "DOCX entry `{name}` exceeds size limit"
-        )));
+    match read_zip_entry_budgeted(
+        archive,
+        name,
+        MAX_ENTRY_BYTES,
+        total_read,
+        MAX_TOTAL_ARCHIVE_BYTES,
+        "DOCX",
+    ) {
+        Ok(buf) => Ok(Some(String::from_utf8_lossy(&buf).into_owned())),
+        Err(FormatError::Zip(_)) => Ok(None),
+        Err(e) => Err(e),
     }
-    let mut buf = Vec::with_capacity(entry.size().min(1024 * 1024) as usize);
-    entry.take(MAX_XML_BYTES + 1).read_to_end(&mut buf)?;
-    if buf.len() as u64 > MAX_XML_BYTES {
-        return Err(FormatError::InvalidFormat(format!(
-            "DOCX entry `{name}` decompressed past size limit"
-        )));
-    }
-    Ok(Some(String::from_utf8_lossy(&buf).into_owned()))
 }
 
 fn paragraph_style(p: &Element) -> Option<String> {
@@ -151,11 +147,12 @@ pub fn parse_docx_bytes(bytes: &[u8], source_name: &str) -> Result<Document> {
             "cannot read DOCX `{source_name}` (encrypted or corrupt ZIP): {e}"
         )))?;
 
-    let document_xml = read_optional_entry(&mut archive, "word/document.xml")?
+    let mut total_read = 0u64;
+    let document_xml = read_optional_entry(&mut archive, "word/document.xml", &mut total_read)?
         .ok_or_else(|| FormatError::InvalidFormat("DOCX missing word/document.xml".into()))?;
-    let footnotes_xml = read_optional_entry(&mut archive, "word/footnotes.xml")?;
-    let endnotes_xml = read_optional_entry(&mut archive, "word/endnotes.xml")?;
-    let core_xml = read_optional_entry(&mut archive, "docProps/core.xml")?;
+    let footnotes_xml = read_optional_entry(&mut archive, "word/footnotes.xml", &mut total_read)?;
+    let endnotes_xml = read_optional_entry(&mut archive, "word/endnotes.xml", &mut total_read)?;
+    let core_xml = read_optional_entry(&mut archive, "docProps/core.xml", &mut total_read)?;
 
     let mut title = Path::new(source_name)
         .file_stem()

@@ -19,6 +19,7 @@ pub mod parity_api;
 pub mod prefs_api;
 pub mod range;
 pub mod research_api;
+pub mod security;
 pub mod studio_api;
 pub mod trackers_api;
 pub mod voices_api;
@@ -26,7 +27,7 @@ pub mod voices_api;
 use std::collections::HashMap;
 use std::fs;
 use std::io::SeekFrom;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -96,6 +97,7 @@ pub struct AppState {
     pub research: Arc<ResearchState>,
     pub i18n: I18nState,
     pub parsed_books: Arc<ParsedBookCache>,
+    pub auth_rate_limiter: Arc<security::AuthRateLimiter>,
 }
 
 impl AppState {
@@ -117,6 +119,7 @@ impl AppState {
             research: Arc::new(ResearchState::new()),
             i18n: I18nState::new(),
             parsed_books: Arc::new(ParsedBookCache::default()),
+            auth_rate_limiter: Arc::new(security::AuthRateLimiter::new()),
         }
     }
 
@@ -523,6 +526,10 @@ pub fn build_router(state: AppState) -> Router {
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             auth::auth_middleware,
+        ))
+        .layer(axum::middleware::from_fn(security::csrf_origin_middleware))
+        .layer(axum::middleware::from_fn(
+            security::security_headers_middleware,
         ))
         .with_state(state)
 }
@@ -1064,154 +1071,8 @@ pub(crate) fn validate_safe_fs_path(path: &Path, label: &str) -> Result<(), ApiE
     Ok(())
 }
 
-fn parse_obfuscated_ipv4(host: &str) -> Option<Ipv4Addr> {
-    if let Ok(ip) = host.parse::<Ipv4Addr>() {
-        return Some(ip);
-    }
-    let parts: Vec<&str> = host.split('.').collect();
-    if parts.is_empty() || parts.len() > 4 {
-        return None;
-    }
-    let mut vals = Vec::with_capacity(parts.len());
-    for p in &parts {
-        if p.is_empty() {
-            return None;
-        }
-        let v = if let Some(hex) = p.strip_prefix("0x").or_else(|| p.strip_prefix("0X")) {
-            if hex.is_empty() || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-                return None;
-            }
-            u64::from_str_radix(hex, 16).ok()?
-        } else if p.starts_with('0') && p.len() > 1 {
-            if !p.bytes().all(|b| matches!(b, b'0'..=b'7')) {
-                return None;
-            }
-            u64::from_str_radix(p, 8).ok()?
-        } else {
-            if !p.bytes().all(|b| b.is_ascii_digit()) {
-                return None;
-            }
-            p.parse::<u64>().ok()?
-        };
-        vals.push(v);
-    }
-    let combined: u32 = match vals.len() {
-        1 => u32::try_from(vals[0]).ok()?,
-        2 => {
-            if vals[0] > 0xff || vals[1] > 0x00ff_ffff {
-                return None;
-            }
-            ((vals[0] as u32) << 24) | (vals[1] as u32)
-        }
-        3 => {
-            if vals[0] > 0xff || vals[1] > 0xff || vals[2] > 0xffff {
-                return None;
-            }
-            ((vals[0] as u32) << 24) | ((vals[1] as u32) << 16) | (vals[2] as u32)
-        }
-        4 => {
-            if vals.iter().any(|&v| v > 0xff) {
-                return None;
-            }
-            ((vals[0] as u32) << 24)
-                | ((vals[1] as u32) << 16)
-                | ((vals[2] as u32) << 8)
-                | (vals[3] as u32)
-        }
-        _ => return None,
-    };
-    Some(Ipv4Addr::from(combined))
-}
-
-fn is_blocked_metadata_host(host: &str) -> bool {
-    let lower = host.trim_end_matches('.').to_ascii_lowercase();
-    if lower == "metadata.google.internal" || lower == "metadata.goog" {
-        return true;
-    }
-    if let Some(ip4) = parse_obfuscated_ipv4(&lower) {
-        return ip4.is_link_local();
-    }
-    if let Ok(ip) = lower.parse::<IpAddr>() {
-        return match ip {
-            IpAddr::V4(v4) => v4.is_link_local(),
-            IpAddr::V6(v6) => {
-                let segs = v6.segments();
-                let is_aws_ec2_imds = segs[0] == 0xfd00 && segs[1] == 0x0ec2;
-                let is_v4_mapped_ll = v6
-                    .to_ipv4_mapped()
-                    .is_some_and(|v4| v4.is_link_local());
-                v6.is_unicast_link_local() || is_aws_ec2_imds || is_v4_mapped_ll
-            }
-        };
-    }
-    false
-}
-
 pub(crate) fn validate_http_url_no_metadata(raw: &str, label: &str) -> Result<(), ApiError> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.bytes().any(|b| b <= 0x20 || b == 0x7f) {
-        return Err(ApiError::bad_request(format!("invalid {label} URL")));
-    }
-    let rest = if trimmed
-        .get(..7)
-        .is_some_and(|p| p.eq_ignore_ascii_case("http://"))
-    {
-        &trimmed[7..]
-    } else if trimmed
-        .get(..8)
-        .is_some_and(|p| p.eq_ignore_ascii_case("https://"))
-    {
-        &trimmed[8..]
-    } else {
-        return Err(ApiError::bad_request(format!(
-            "{label} must use http or https scheme"
-        )));
-    };
-
-    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let authority = &rest[..authority_end];
-    if authority.is_empty() || authority.contains('\\') {
-        return Err(ApiError::bad_request(format!("{label} has invalid host")));
-    }
-    let hostport = authority
-        .rsplit_once('@')
-        .map_or(authority, |(_, hp)| hp);
-    if hostport.is_empty() {
-        return Err(ApiError::bad_request(format!("{label} is missing host")));
-    }
-
-    let host = if let Some(after_open) = hostport.strip_prefix('[') {
-        let Some((v6_host, after_close)) = after_open.split_once(']') else {
-            return Err(ApiError::bad_request(format!(
-                "{label} has invalid IPv6 host"
-            )));
-        };
-        if let Some(port_str) = after_close.strip_prefix(':') {
-            if port_str.is_empty() || port_str.parse::<u16>().is_err() {
-                return Err(ApiError::bad_request(format!("{label} has invalid port")));
-            }
-        } else if !after_close.is_empty() {
-            return Err(ApiError::bad_request(format!("{label} has invalid host")));
-        }
-        v6_host
-    } else if let Some((h, port_str)) = hostport.rsplit_once(':') {
-        if port_str.is_empty() || port_str.parse::<u16>().is_err() {
-            return Err(ApiError::bad_request(format!("{label} has invalid port")));
-        }
-        h
-    } else {
-        hostport
-    };
-
-    if host.is_empty() {
-        return Err(ApiError::bad_request(format!("{label} is missing host")));
-    }
-    if is_blocked_metadata_host(host) {
-        return Err(ApiError::bad_request(format!(
-            "{label} host is not allowed (link-local or cloud metadata address)"
-        )));
-    }
-    Ok(())
+    security::validate_http_url_no_metadata(raw, label)
 }
 
 fn is_active_content_mime(content_type: &str) -> bool {

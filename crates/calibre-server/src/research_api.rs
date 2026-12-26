@@ -31,6 +31,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::mime::{resolve_safe_asset_path, validate_relative_book_dir};
+use crate::security::validate_outbound_url;
 use crate::{ApiError, AppState, READABLE_FORMAT_PRIORITY};
 
 const COVER_CANDIDATES_DIR: &str = "cover_candidates";
@@ -526,6 +527,7 @@ async fn resolve_research_backend(
         .or_else(|| cfg.llm_director.ollama_tag().map(str::to_string))
         .unwrap_or_else(|| QWEN4_UNCENSORED_OLLAMA_TAG.to_string());
 
+    validate_outbound_url(&cfg.ollama_url)?;
     let client = OllamaClient::new(&cfg.ollama_url, std::time::Duration::from_secs(120))
         .map_err(|e| ApiError::internal(format!("failed to initialize Ollama client: {e}")))?;
 
@@ -549,6 +551,9 @@ async fn resolve_cover_generator(state: &AppState) -> Arc<dyn CoverGenerator> {
         return Arc::clone(mock);
     }
     let cfg = state.ai.get_config().await;
+    if validate_outbound_url(&cfg.ollama_url).is_err() {
+        return Arc::new(AiCoverStudio::procedural_only());
+    }
     match OllamaClient::new(&cfg.ollama_url, std::time::Duration::from_secs(120))
         .and_then(AiCoverStudio::default_with_ollama)
     {
@@ -913,6 +918,11 @@ pub async fn api_book_cover_generate(
     let book = library.get_book(book_id).await?;
     let ai_cfg = state.ai.get_config().await;
 
+    let endpoint_url = req.endpoint_url.or(ai_cfg.cover_gen_url);
+    if let Some(ref url) = endpoint_url {
+        validate_outbound_url(url)?;
+    }
+
     let cover_req = CoverGenRequest {
         title: book.title.clone(),
         author: book
@@ -927,7 +937,7 @@ pub async fn api_book_cover_generate(
         seed: req.seed,
         config: CoverGenConfig {
             backend: req.backend.unwrap_or(ai_cfg.cover_gen_backend),
-            endpoint_url: req.endpoint_url.or(ai_cfg.cover_gen_url),
+            endpoint_url,
             model_id: req.model_id,
             width: req.width.unwrap_or(DEFAULT_COVER_WIDTH),
             height: req.height.unwrap_or(DEFAULT_COVER_HEIGHT),
@@ -1821,14 +1831,18 @@ pub async fn api_book_discuss(
         }
     } else {
         let ai_cfg = state.ai.get_config().await;
-        let cfg = DiscussConfig::default().with_ollama_url(&ai_cfg.ollama_url);
-        let client_res = OllamaBookDiscusser::new(cfg, std::time::Duration::from_secs(60));
-        match client_res {
-            Ok(discusser) => match discusser.discuss(&discuss_req).await {
-                Ok(res) => res,
+        if let Err(err) = validate_outbound_url(&ai_cfg.ollama_url) {
+            offline_discuss_fallback(&discuss_req, &err.message)
+        } else {
+            let cfg = DiscussConfig::default().with_ollama_url(&ai_cfg.ollama_url);
+            let client_res = OllamaBookDiscusser::new(cfg, std::time::Duration::from_secs(60));
+            match client_res {
+                Ok(discusser) => match discusser.discuss(&discuss_req).await {
+                    Ok(res) => res,
+                    Err(err) => offline_discuss_fallback(&discuss_req, &err.to_string()),
+                },
                 Err(err) => offline_discuss_fallback(&discuss_req, &err.to_string()),
-            },
-            Err(err) => offline_discuss_fallback(&discuss_req, &err.to_string()),
+            }
         }
     };
 
