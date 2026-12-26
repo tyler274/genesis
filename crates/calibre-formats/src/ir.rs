@@ -242,7 +242,11 @@ impl Chapter {
     /// Builds a [`Chapter`] from blocks, computing `chapter_text` identically to
     /// `document.py::chapter_text` and populating exact UTF-8 and UTF-16 source spans.
     pub fn from_blocks(title: impl Into<String>, mut blocks: Vec<Block>) -> Self {
-        let mut raw = String::new();
+        let approx_len: usize = blocks
+            .iter()
+            .map(|b| b.separator.len() + b.text.len() + 16)
+            .sum();
+        let mut raw = String::with_capacity(approx_len);
         let mut raw_spans: Vec<Option<(usize, usize)>> = Vec::with_capacity(blocks.len());
 
         for block in &blocks {
@@ -251,36 +255,55 @@ impl Chapter {
                 continue;
             }
             raw.push_str(&block.separator);
-            let frag = block.rendered_text();
             let start = raw.len();
-            raw.push_str(&frag);
+            if block.kind == BlockKind::Equation {
+                use std::fmt::Write as _;
+                let _ = write!(raw, "[Equation at {}]", block.location);
+            } else {
+                raw.push_str(&block.text);
+            }
             let end = raw.len();
             raw_spans.push(Some((start, end)));
         }
 
         let trimmed_start = raw.len() - raw.trim_start().len();
         let trimmed_end = raw.trim_end().len();
-        let text = if trimmed_start <= trimmed_end {
-            raw[trimmed_start..trimmed_end].to_string()
-        } else {
+        let text = if trimmed_start > trimmed_end {
             String::new()
+        } else if trimmed_start == 0 {
+            raw.truncate(trimmed_end);
+            raw
+        } else {
+            raw[trimmed_start..trimmed_end].to_string()
         };
+
+        let mut byte_cursor = 0usize;
+        let mut utf16_cursor = 0usize;
+        let mut end_utf16_cached: Option<usize> = None;
 
         for (block, span) in blocks.iter_mut().zip(raw_spans) {
             if let Some((rs, re)) = span {
                 let s = rs.saturating_sub(trimmed_start).min(text.len());
                 let e = re.saturating_sub(trimmed_start).min(text.len());
                 if s <= e && text.is_char_boundary(s) && text.is_char_boundary(e) {
-                    let u16s = utf8_to_utf16_offset(&text, s);
+                    let u16s = if s >= byte_cursor {
+                        utf16_cursor + text[byte_cursor..s].encode_utf16().count()
+                    } else {
+                        utf8_to_utf16_offset(&text, s)
+                    };
                     let u16e = u16s + text[s..e].encode_utf16().count();
+                    byte_cursor = e;
+                    utf16_cursor = u16e;
                     block.source_start = s;
                     block.source_end = e;
                     block.source_utf16_start = u16s;
                     block.source_utf16_end = u16e;
                 }
             } else {
-                let pos = (raw.len().min(trimmed_end)).saturating_sub(trimmed_start).min(text.len());
-                let u16p = utf8_to_utf16_offset(&text, pos);
+                let pos = text.len();
+                let u16p = *end_utf16_cached.get_or_insert_with(|| {
+                    utf16_cursor + text[byte_cursor..pos].encode_utf16().count()
+                });
                 block.source_start = pos;
                 block.source_end = pos;
                 block.source_utf16_start = u16p;
@@ -298,41 +321,48 @@ impl Chapter {
     /// Recomputes block spans against `self.text` after PDF line-join normalization.
     pub fn from_text_and_blocks(title: impl Into<String>, text: String, mut blocks: Vec<Block>) -> Self {
         let mut cursor = 0usize;
+        let mut utf16_cursor = 0usize;
+        let mut needle_buf = String::new();
         for block in &mut blocks {
             if block.kind == BlockKind::SceneBreak {
-                let u16c = utf8_to_utf16_offset(&text, cursor);
                 block.source_start = cursor;
                 block.source_end = cursor;
-                block.source_utf16_start = u16c;
-                block.source_utf16_end = u16c;
+                block.source_utf16_start = utf16_cursor;
+                block.source_utf16_end = utf16_cursor;
                 continue;
             }
-            let needle = block.rendered_text();
+            let needle: &str = if block.kind == BlockKind::Equation {
+                use std::fmt::Write as _;
+                needle_buf.clear();
+                let _ = write!(needle_buf, "[Equation at {}]", block.location);
+                needle_buf.as_str()
+            } else {
+                block.text.as_str()
+            };
             if needle.is_empty() {
-                let u16c = utf8_to_utf16_offset(&text, cursor);
                 block.source_start = cursor;
                 block.source_end = cursor;
-                block.source_utf16_start = u16c;
-                block.source_utf16_end = u16c;
+                block.source_utf16_start = utf16_cursor;
+                block.source_utf16_end = utf16_cursor;
                 continue;
             }
-            if let Some(rel) = text[cursor..].find(&needle) {
+            if let Some(rel) = text[cursor..].find(needle) {
                 let s = cursor + rel;
                 let e = s + needle.len();
-                let u16s = utf8_to_utf16_offset(&text, s);
+                let u16s = utf16_cursor + text[cursor..s].encode_utf16().count();
                 let u16e = u16s + text[s..e].encode_utf16().count();
                 block.source_start = s;
                 block.source_end = e;
                 block.source_utf16_start = u16s;
                 block.source_utf16_end = u16e;
                 cursor = e;
+                utf16_cursor = u16e;
             } else {
                 // Fallback for de-hyphenated line wraps: anchor at current cursor.
-                let u16c = utf8_to_utf16_offset(&text, cursor);
                 block.source_start = cursor;
                 block.source_end = cursor;
-                block.source_utf16_start = u16c;
-                block.source_utf16_end = u16c;
+                block.source_utf16_start = utf16_cursor;
+                block.source_utf16_end = utf16_cursor;
             }
         }
         Self {
@@ -534,33 +564,56 @@ fn kinds_inline_compatible(current: BlockKind, incoming: BlockKind) -> bool {
     }
 }
 
-fn escape_html(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for ch in input.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            _ => out.push(ch),
+fn push_escaped_html(out: &mut String, input: &str) {
+    let bytes = input.as_bytes();
+    let mut start = 0usize;
+    for (i, &b) in bytes.iter().enumerate() {
+        let esc = match b {
+            b'&' => "&amp;",
+            b'<' => "&lt;",
+            b'>' => "&gt;",
+            b'"' => "&quot;",
+            _ => continue,
+        };
+        if i > start {
+            out.push_str(&input[start..i]);
         }
+        out.push_str(esc);
+        start = i + 1;
     }
-    out
+    if start < input.len() {
+        out.push_str(&input[start..]);
+    }
+}
+
+fn starts_with_scheme_icase_no_ws(trimmed: &str, scheme: &[u8]) -> bool {
+    let mut si = 0usize;
+    for ch in trimmed.chars() {
+        if ch.is_whitespace() || ch.is_control() {
+            continue;
+        }
+        if si >= scheme.len() {
+            return true;
+        }
+        if !ch.is_ascii() || ch.to_ascii_lowercase() as u8 != scheme[si] {
+            return false;
+        }
+        si += 1;
+    }
+    si == scheme.len()
 }
 
 fn safe_inline_href(raw: &str) -> Option<&str> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_ascii_control()) {
+    if raw.is_empty() {
         return None;
     }
-    let normalized: String = trimmed
-        .chars()
-        .filter(|c| !c.is_whitespace() && !c.is_control())
-        .map(|c| c.to_ascii_lowercase())
-        .collect();
-    if normalized.starts_with("javascript:")
-        || normalized.starts_with("data:")
-        || normalized.starts_with("vbscript:")
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.bytes().any(|b| b < 0x20 || b == 0x7F) {
+        return None;
+    }
+    if starts_with_scheme_icase_no_ws(trimmed, b"javascript:")
+        || starts_with_scheme_icase_no_ws(trimmed, b"data:")
+        || starts_with_scheme_icase_no_ws(trimmed, b"vbscript:")
     {
         return None;
     }
@@ -635,25 +688,28 @@ fn inline_join_separator(
     }
 }
 
-fn render_run_html(block: &Block) -> (String, bool, Option<String>) {
-    let escaped = escape_html(&block.text);
-    let safe_href = safe_inline_href(&block.href).map(str::to_string);
-    let mut run_html = escaped;
-    if block.emphasis {
-        run_html = format!("<em>{run_html}</em>");
+fn push_run_html(out: &mut String, block: &Block, safe_href: Option<&str>) {
+    if let Some(href) = safe_href {
+        out.push_str("<a href=\"");
+        push_escaped_html(out, href);
+        out.push_str("\" class=\"reader-inline-link\">");
     }
     if block.strong {
-        run_html = format!("<strong>{run_html}</strong>");
+        out.push_str("<strong>");
     }
-    let is_rich = block.emphasis || block.strong || safe_href.is_some();
-    if let Some(ref href) = safe_href {
-        run_html = format!(
-            "<a href=\"{}\" class=\"reader-inline-link\">{}</a>",
-            escape_html(href),
-            run_html
-        );
+    if block.emphasis {
+        out.push_str("<em>");
     }
-    (run_html, is_rich, safe_href)
+    push_escaped_html(out, &block.text);
+    if block.emphasis {
+        out.push_str("</em>");
+    }
+    if block.strong {
+        out.push_str("</strong>");
+    }
+    if safe_href.is_some() {
+        out.push_str("</a>");
+    }
 }
 
 /// Coalesces consecutive inline EPUB/markup runs into rich reader paragraphs with safe HTML.
@@ -668,7 +724,7 @@ pub fn coalesce_reader_blocks(blocks: &[Block]) -> Vec<CoalescedReaderBlock> {
         tex: Option<String>,
     }
 
-    let mut out: Vec<CoalescedReaderBlock> = Vec::new();
+    let mut out: Vec<CoalescedReaderBlock> = Vec::with_capacity(blocks.len());
     let mut current: Option<OpenBlock> = None;
 
     let flush = |cur: Option<OpenBlock>, out: &mut Vec<CoalescedReaderBlock>| {
@@ -691,21 +747,35 @@ pub fn coalesce_reader_blocks(blocks: &[Block]) -> Vec<CoalescedReaderBlock> {
             !block.separator.contains('\n') && kinds_inline_compatible(open.kind, block.kind)
         });
 
-        let (run_html, is_rich, safe_href) = render_run_html(block);
+        let safe_href = safe_inline_href(&block.href);
+        let is_rich = block.emphasis || block.strong || safe_href.is_some();
 
         if can_merge {
             if let Some(ref mut open) = current {
                 if starts_with_closing_punctuation(&block.text) {
-                    trim_trailing_inline_ws(&mut open.text, &mut open.html);
+                    if open.has_rich_html {
+                        trim_trailing_inline_ws(&mut open.text, &mut open.html);
+                    } else {
+                        while open.text.ends_with(char::is_whitespace) {
+                            open.text.pop();
+                        }
+                    }
                 }
                 let join = inline_join_separator(&block.separator, &open.text, &block.text);
+                if open.has_rich_html {
+                    open.html.push_str(join);
+                    push_run_html(&mut open.html, block, safe_href);
+                } else if is_rich {
+                    open.html.reserve(open.text.len() + join.len() + block.text.len() + 32);
+                    push_escaped_html(&mut open.html, &open.text);
+                    open.html.push_str(join);
+                    push_run_html(&mut open.html, block, safe_href);
+                    open.has_rich_html = true;
+                }
                 open.text.push_str(join);
                 open.text.push_str(&block.text);
-                open.html.push_str(join);
-                open.html.push_str(&run_html);
-                open.has_rich_html |= is_rich;
                 if open.href.is_none() {
-                    open.href = safe_href;
+                    open.href = safe_href.map(str::to_string);
                 }
                 if open.mathml.is_none() && !block.mathml.is_empty() {
                     open.mathml = Some(block.mathml.clone());
@@ -716,12 +786,17 @@ pub fn coalesce_reader_blocks(blocks: &[Block]) -> Vec<CoalescedReaderBlock> {
             }
         } else {
             flush(current.take(), &mut out);
+            let mut html = String::new();
+            if is_rich {
+                html.reserve(block.text.len() + 32);
+                push_run_html(&mut html, block, safe_href);
+            }
             current = Some(OpenBlock {
                 kind: block.kind,
                 text: block.text.clone(),
-                html: run_html,
+                html,
                 has_rich_html: is_rich,
-                href: safe_href,
+                href: safe_href.map(str::to_string),
                 mathml: (!block.mathml.is_empty()).then(|| block.mathml.clone()),
                 tex: (!block.tex.is_empty()).then(|| block.tex.clone()),
             });

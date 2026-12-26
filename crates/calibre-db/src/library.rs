@@ -1318,157 +1318,232 @@ impl Library {
             return Ok(Vec::new());
         }
         let ids: Vec<i64> = book_rows.iter().map(|b| b.id).collect();
+        let ids_slice = ids.as_slice();
+        let db = &self.db;
 
-        // Authors
-        let author_links = books_authors_link::Entity::find()
-            .filter(books_authors_link::Column::Book.is_in(ids.clone()))
-            .order_by_asc(books_authors_link::Column::Id)
-            .all(&self.db)
-            .await?;
-        let author_map: HashMap<i64, String> = authors::Entity::find()
-            .all(&self.db)
-            .await?
-            .into_iter()
-            .map(|a| (a.id, a.name))
-            .collect();
-        let mut book_authors: HashMap<i64, Vec<String>> = HashMap::new();
-        for link in author_links {
-            if let Some(name) = author_map.get(&link.author) {
-                book_authors
-                    .entry(link.book)
+        let authors_fut = async {
+            let author_links = books_authors_link::Entity::find()
+                .filter(books_authors_link::Column::Book.is_in(ids_slice.iter().copied()))
+                .order_by_asc(books_authors_link::Column::Id)
+                .all(db)
+                .await?;
+            let mut book_authors: HashMap<i64, Vec<String>> = HashMap::new();
+            let referenced_ids = collect_unique_ids(&author_links, |l| l.author);
+            if !referenced_ids.is_empty() {
+                let author_rows = authors::Entity::find()
+                    .filter(authors::Column::Id.is_in(referenced_ids))
+                    .all(db)
+                    .await?;
+                let mut author_map: HashMap<i64, String> = HashMap::with_capacity(author_rows.len());
+                for a in author_rows {
+                    author_map.insert(a.id, a.name);
+                }
+                for link in author_links {
+                    if let Some(name) = author_map.get(&link.author) {
+                        book_authors
+                            .entry(link.book)
+                            .or_default()
+                            .push(name.clone());
+                    }
+                }
+            }
+            Ok::<_, Error>(book_authors)
+        };
+
+        let tags_fut = async {
+            let tag_links = books_tags_link::Entity::find()
+                .filter(books_tags_link::Column::Book.is_in(ids_slice.iter().copied()))
+                .order_by_asc(books_tags_link::Column::Id)
+                .all(db)
+                .await?;
+            let mut book_tags: HashMap<i64, Vec<String>> = HashMap::new();
+            let referenced_ids = collect_unique_ids(&tag_links, |l| l.tag);
+            if !referenced_ids.is_empty() {
+                let tag_rows = tags::Entity::find()
+                    .filter(tags::Column::Id.is_in(referenced_ids))
+                    .all(db)
+                    .await?;
+                let mut tag_map: HashMap<i64, String> = HashMap::with_capacity(tag_rows.len());
+                for t in tag_rows {
+                    tag_map.insert(t.id, t.name);
+                }
+                for link in tag_links {
+                    if let Some(name) = tag_map.get(&link.tag) {
+                        book_tags.entry(link.book).or_default().push(name.clone());
+                    }
+                }
+            }
+            Ok::<_, Error>(book_tags)
+        };
+
+        let series_fut = async {
+            let series_links = books_series_link::Entity::find()
+                .filter(books_series_link::Column::Book.is_in(ids_slice.iter().copied()))
+                .all(db)
+                .await?;
+            let mut book_series: HashMap<i64, String> = HashMap::new();
+            let referenced_ids = collect_unique_ids(&series_links, |l| l.series);
+            if !referenced_ids.is_empty() {
+                let series_rows = series::Entity::find()
+                    .filter(series::Column::Id.is_in(referenced_ids))
+                    .all(db)
+                    .await?;
+                let mut series_map: HashMap<i64, String> = HashMap::with_capacity(series_rows.len());
+                for s in series_rows {
+                    series_map.insert(s.id, s.name);
+                }
+                for link in series_links {
+                    if let Some(name) = series_map.get(&link.series) {
+                        book_series.insert(link.book, name.clone());
+                    }
+                }
+            }
+            Ok::<_, Error>(book_series)
+        };
+
+        let publishers_fut = async {
+            let pub_links = books_publishers_link::Entity::find()
+                .filter(books_publishers_link::Column::Book.is_in(ids_slice.iter().copied()))
+                .all(db)
+                .await?;
+            let mut book_publishers: HashMap<i64, String> = HashMap::new();
+            let referenced_ids = collect_unique_ids(&pub_links, |l| l.publisher);
+            if !referenced_ids.is_empty() {
+                let pub_rows = publishers::Entity::find()
+                    .filter(publishers::Column::Id.is_in(referenced_ids))
+                    .all(db)
+                    .await?;
+                let mut pub_map: HashMap<i64, String> = HashMap::with_capacity(pub_rows.len());
+                for p in pub_rows {
+                    pub_map.insert(p.id, p.name);
+                }
+                for link in pub_links {
+                    if let Some(name) = pub_map.get(&link.publisher) {
+                        book_publishers.insert(link.book, name.clone());
+                    }
+                }
+            }
+            Ok::<_, Error>(book_publishers)
+        };
+
+        let comments_fut = async {
+            let comment_rows = comments::Entity::find()
+                .filter(comments::Column::Book.is_in(ids_slice.iter().copied()))
+                .all(db)
+                .await?;
+            let mut comment_map: HashMap<i64, String> = HashMap::with_capacity(comment_rows.len());
+            for c in comment_rows {
+                comment_map.insert(c.book, c.text);
+            }
+            Ok::<_, Error>(comment_map)
+        };
+
+        let ratings_fut = async {
+            let rating_links = books_ratings_link::Entity::find()
+                .filter(books_ratings_link::Column::Book.is_in(ids_slice.iter().copied()))
+                .all(db)
+                .await?;
+            let mut book_ratings: HashMap<i64, i64> = HashMap::new();
+            let referenced_ids = collect_unique_ids(&rating_links, |l| l.rating);
+            if !referenced_ids.is_empty() {
+                let rating_rows = ratings::Entity::find()
+                    .filter(ratings::Column::Id.is_in(referenced_ids))
+                    .all(db)
+                    .await?;
+                let mut rating_map: HashMap<i64, i64> = HashMap::with_capacity(rating_rows.len());
+                for r in rating_rows {
+                    if let Some(val) = r.rating {
+                        rating_map.insert(r.id, val);
+                    }
+                }
+                for link in rating_links {
+                    if let Some(val) = rating_map.get(&link.rating) {
+                        book_ratings.insert(link.book, *val);
+                    }
+                }
+            }
+            Ok::<_, Error>(book_ratings)
+        };
+
+        let languages_fut = async {
+            let lang_links = books_languages_link::Entity::find()
+                .filter(books_languages_link::Column::Book.is_in(ids_slice.iter().copied()))
+                .order_by_asc(books_languages_link::Column::ItemOrder)
+                .order_by_asc(books_languages_link::Column::Id)
+                .all(db)
+                .await?;
+            let mut book_languages: HashMap<i64, Vec<String>> = HashMap::new();
+            let referenced_ids = collect_unique_ids(&lang_links, |l| l.lang_code);
+            if !referenced_ids.is_empty() {
+                let lang_rows = languages::Entity::find()
+                    .filter(languages::Column::Id.is_in(referenced_ids))
+                    .all(db)
+                    .await?;
+                let mut lang_map: HashMap<i64, String> = HashMap::with_capacity(lang_rows.len());
+                for l in lang_rows {
+                    lang_map.insert(l.id, l.lang_code);
+                }
+                for link in lang_links {
+                    if let Some(code) = lang_map.get(&link.lang_code) {
+                        book_languages
+                            .entry(link.book)
+                            .or_default()
+                            .push(code.clone());
+                    }
+                }
+            }
+            Ok::<_, Error>(book_languages)
+        };
+
+        let identifiers_fut = async {
+            let id_rows = identifiers::Entity::find()
+                .filter(identifiers::Column::Book.is_in(ids_slice.iter().copied()))
+                .all(db)
+                .await?;
+            let mut book_ids: HashMap<i64, BTreeMap<String, String>> = HashMap::new();
+            for row in id_rows {
+                book_ids
+                    .entry(row.book)
                     .or_default()
-                    .push(name.clone());
+                    .insert(row.id_type, row.val);
             }
-        }
+            Ok::<_, Error>(book_ids)
+        };
 
-        // Tags
-        let tag_links = books_tags_link::Entity::find()
-            .filter(books_tags_link::Column::Book.is_in(ids.clone()))
-            .order_by_asc(books_tags_link::Column::Id)
-            .all(&self.db)
-            .await?;
-        let tag_map: HashMap<i64, String> = tags::Entity::find()
-            .all(&self.db)
-            .await?
-            .into_iter()
-            .map(|t| (t.id, t.name))
-            .collect();
-        let mut book_tags: HashMap<i64, Vec<String>> = HashMap::new();
-        for link in tag_links {
-            if let Some(name) = tag_map.get(&link.tag) {
-                book_tags.entry(link.book).or_default().push(name.clone());
+        let formats_fut = async {
+            let data_rows = data::Entity::find()
+                .filter(data::Column::Book.is_in(ids_slice.iter().copied()))
+                .order_by(data::Column::Format, Order::Asc)
+                .all(db)
+                .await?;
+            let mut book_formats: HashMap<i64, Vec<data::Model>> = HashMap::new();
+            for row in data_rows {
+                book_formats.entry(row.book).or_default().push(row);
             }
-        }
+            Ok::<_, Error>(book_formats)
+        };
 
-        // Series
-        let series_links = books_series_link::Entity::find()
-            .filter(books_series_link::Column::Book.is_in(ids.clone()))
-            .all(&self.db)
-            .await?;
-        let series_map: HashMap<i64, String> = series::Entity::find()
-            .all(&self.db)
-            .await?
-            .into_iter()
-            .map(|s| (s.id, s.name))
-            .collect();
-        let mut book_series: HashMap<i64, String> = HashMap::new();
-        for link in series_links {
-            if let Some(name) = series_map.get(&link.series) {
-                book_series.insert(link.book, name.clone());
-            }
-        }
-
-        // Publishers
-        let pub_links = books_publishers_link::Entity::find()
-            .filter(books_publishers_link::Column::Book.is_in(ids.clone()))
-            .all(&self.db)
-            .await?;
-        let pub_map: HashMap<i64, String> = publishers::Entity::find()
-            .all(&self.db)
-            .await?
-            .into_iter()
-            .map(|p| (p.id, p.name))
-            .collect();
-        let mut book_publishers: HashMap<i64, String> = HashMap::new();
-        for link in pub_links {
-            if let Some(name) = pub_map.get(&link.publisher) {
-                book_publishers.insert(link.book, name.clone());
-            }
-        }
-
-        // Comments
-        let comment_map: HashMap<i64, String> = comments::Entity::find()
-            .filter(comments::Column::Book.is_in(ids.clone()))
-            .all(&self.db)
-            .await?
-            .into_iter()
-            .map(|c| (c.book, c.text))
-            .collect();
-
-        // Ratings (0..=10 half-star integer scale)
-        let rating_links = books_ratings_link::Entity::find()
-            .filter(books_ratings_link::Column::Book.is_in(ids.clone()))
-            .all(&self.db)
-            .await?;
-        let rating_map: HashMap<i64, Option<i64>> = ratings::Entity::find()
-            .all(&self.db)
-            .await?
-            .into_iter()
-            .map(|r| (r.id, r.rating))
-            .collect();
-        let mut book_ratings: HashMap<i64, i64> = HashMap::new();
-        for link in rating_links {
-            if let Some(Some(val)) = rating_map.get(&link.rating) {
-                book_ratings.insert(link.book, *val);
-            }
-        }
-
-        // Languages (ordered by item_order ASC, id ASC)
-        let lang_links = books_languages_link::Entity::find()
-            .filter(books_languages_link::Column::Book.is_in(ids.clone()))
-            .order_by_asc(books_languages_link::Column::ItemOrder)
-            .order_by_asc(books_languages_link::Column::Id)
-            .all(&self.db)
-            .await?;
-        let lang_map: HashMap<i64, String> = languages::Entity::find()
-            .all(&self.db)
-            .await?
-            .into_iter()
-            .map(|l| (l.id, l.lang_code))
-            .collect();
-        let mut book_languages: HashMap<i64, Vec<String>> = HashMap::new();
-        for link in lang_links {
-            if let Some(code) = lang_map.get(&link.lang_code) {
-                book_languages
-                    .entry(link.book)
-                    .or_default()
-                    .push(code.clone());
-            }
-        }
-
-        // Identifiers
-        let id_rows = identifiers::Entity::find()
-            .filter(identifiers::Column::Book.is_in(ids.clone()))
-            .all(&self.db)
-            .await?;
-        let mut book_ids: HashMap<i64, BTreeMap<String, String>> = HashMap::new();
-        for row in id_rows {
-            book_ids
-                .entry(row.book)
-                .or_default()
-                .insert(row.id_type, row.val);
-        }
-
-        // Formats (data table)
-        let data_rows = data::Entity::find()
-            .filter(data::Column::Book.is_in(ids))
-            .order_by(data::Column::Format, Order::Asc)
-            .all(&self.db)
-            .await?;
-        let mut book_formats: HashMap<i64, Vec<data::Model>> = HashMap::new();
-        for row in data_rows {
-            book_formats.entry(row.book).or_default().push(row);
-        }
+        let (
+            mut book_authors,
+            mut book_tags,
+            mut book_series,
+            mut book_publishers,
+            mut comment_map,
+            mut book_ratings,
+            mut book_languages,
+            mut book_ids,
+            mut book_formats,
+        ) = tokio::try_join!(
+            authors_fut,
+            tags_fut,
+            series_fut,
+            publishers_fut,
+            comments_fut,
+            ratings_fut,
+            languages_fut,
+            identifiers_fut,
+            formats_fut,
+        )?;
 
         let mut records = Vec::with_capacity(book_rows.len());
         for b in book_rows {
@@ -1499,7 +1574,7 @@ impl Library {
                 series: book_series.remove(&b.id),
                 series_index: b.series_index,
                 publisher: book_publishers.remove(&b.id),
-                comments: comment_map.get(&b.id).cloned(),
+                comments: comment_map.remove(&b.id),
                 rating: book_ratings.remove(&b.id),
                 languages: book_languages.remove(&b.id).unwrap_or_default(),
                 identifiers: book_ids.remove(&b.id).unwrap_or_default(),
@@ -1514,6 +1589,16 @@ impl Library {
         }
         Ok(records)
     }
+}
+
+fn collect_unique_ids<T>(items: &[T], id_fn: impl Fn(&T) -> i64) -> Vec<i64> {
+    if items.is_empty() {
+        return Vec::new();
+    }
+    let mut ids: Vec<i64> = items.iter().map(id_fn).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
 }
 
 fn normalize_format(format: &str) -> Result<String> {

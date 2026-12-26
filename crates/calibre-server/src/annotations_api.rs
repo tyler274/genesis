@@ -2,7 +2,6 @@
 //! export, in-book full-text search, and spoiler-safe Fictionary lookup endpoints.
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::PathBuf;
 
 use axum::Json;
@@ -177,8 +176,9 @@ async fn load_book_chapters(state: &AppState, book: &BookRecord) -> Result<Vec<C
         return Ok(chapters);
     }
 
-    if let Some(readalong_path) = find_readalong_file(library.root(), book, None)? {
-        let raw = fs::read_to_string(&readalong_path)
+    if let Some(readalong_path) = find_readalong_file(library.root(), book, None).await? {
+        let raw = tokio::fs::read_to_string(&readalong_path)
+            .await
             .map_err(|e| ApiError::internal(e.to_string()))?;
         let bundle: calibre_formats::ReadAlongBundle = serde_json::from_str(&raw)
             .map_err(|e| ApiError::internal(format!("invalid read-along json: {e}")))?;
@@ -207,10 +207,10 @@ async fn load_book_chapters(state: &AppState, book: &BookRecord) -> Result<Vec<C
     Ok(Vec::new())
 }
 
-fn load_cast_config(state: &AppState, book_id: i64) -> Option<CastConfig> {
+async fn load_cast_config(state: &AppState, book_id: i64) -> Option<CastConfig> {
     let dir = state.state_dir.as_ref()?;
     let path = dir.join("studio").join(book_id.to_string()).join("cast.json");
-    let bytes = fs::read(path).ok()?;
+    let bytes = tokio::fs::read(path).await.ok()?;
     serde_json::from_slice(&bytes).ok()
 }
 
@@ -582,7 +582,7 @@ pub async fn api_fictionary_lookup(
     // 1. Search Studio cast registry (matching speaker name or aliases), strictly filtered to
     //    cast members who have ALREADY appeared in `allowed_chapters`.
     let mut matched_cast_names: Vec<String> = Vec::new();
-    if let Some(cast_cfg) = load_cast_config(&state, book_id) {
+    if let Some(cast_cfg) = load_cast_config(&state, book_id).await {
         for member in cast_cfg.cast {
             let name = member.speaker.trim();
             if name.is_empty() {

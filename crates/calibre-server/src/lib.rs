@@ -46,6 +46,7 @@ use axum::routing::{delete, get, post};
 use calibre_db::{BookRecord, Error as DbError, Library};
 use calibre_formats::{inspect_epub_entries, parse_file, read_epub_entry};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::io::ReaderStream;
 use tower::ServiceExt as _;
@@ -97,6 +98,8 @@ pub struct AppState {
     pub research: Arc<ResearchState>,
     pub i18n: I18nState,
     pub parsed_books: Arc<ParsedBookCache>,
+    pub epub_assets: Arc<EpubAssetCache>,
+    pub comic_manifests: Arc<comics_api::ComicManifestCache>,
     pub auth_rate_limiter: Arc<security::AuthRateLimiter>,
 }
 
@@ -119,6 +122,8 @@ impl AppState {
             research: Arc::new(ResearchState::new()),
             i18n: I18nState::new(),
             parsed_books: Arc::new(ParsedBookCache::default()),
+            epub_assets: Arc::new(EpubAssetCache::default()),
+            comic_manifests: Arc::new(comics_api::ComicManifestCache::default()),
             auth_rate_limiter: Arc::new(security::AuthRateLimiter::new()),
         }
     }
@@ -860,12 +865,140 @@ impl ParsedBookCache {
     }
 }
 
-fn file_mtime_nanos(meta: &fs::Metadata) -> u128 {
+pub(crate) fn file_mtime_nanos(meta: &fs::Metadata) -> u128 {
     meta.modified()
         .ok()
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map(|d| d.as_nanos())
         .unwrap_or(0)
+}
+
+/// Zero-copy wrapper allowing `Arc<Vec<u8>>` to back an `axum::body::Bytes` response body.
+struct SharedVec(Arc<Vec<u8>>);
+
+impl AsRef<[u8]> for SharedVec {
+    fn as_ref(&self) -> &[u8] {
+        self.0.as_slice()
+    }
+}
+
+pub(crate) fn shared_bytes_body(bytes: &Arc<Vec<u8>>) -> Body {
+    Body::from(axum::body::Bytes::from_owner(SharedVec(Arc::clone(bytes))))
+}
+
+/// Maximum number of extracted EPUB assets kept in the in-memory LRU cache.
+pub const EPUB_ASSET_CACHE_MAX_ENTRIES: usize = 64;
+/// Maximum total payload bytes kept in the EPUB asset LRU cache (32 MiB).
+pub const EPUB_ASSET_CACHE_MAX_BYTES: usize = 32 * 1024 * 1024;
+
+pub type EpubAssetCacheKey = (PathBuf, u64, u128, String);
+
+/// Cached EPUB asset entry containing raw bytes, static MIME type, and strong ETag.
+#[derive(Debug, Clone)]
+pub struct CachedEpubAsset {
+    pub bytes: Arc<Vec<u8>>,
+    pub mime: &'static str,
+    pub etag: String,
+}
+
+#[derive(Default)]
+struct EpubAssetCacheInner {
+    entries: Vec<(EpubAssetCacheKey, CachedEpubAsset)>,
+    total_bytes: usize,
+}
+
+/// Bounded LRU cache (by entry count and total byte size) of extracted EPUB assets.
+pub struct EpubAssetCache {
+    max_entries: usize,
+    max_bytes: usize,
+    inner: Mutex<EpubAssetCacheInner>,
+}
+
+impl Default for EpubAssetCache {
+    fn default() -> Self {
+        Self::new(EPUB_ASSET_CACHE_MAX_ENTRIES, EPUB_ASSET_CACHE_MAX_BYTES)
+    }
+}
+
+impl EpubAssetCache {
+    pub fn new(max_entries: usize, max_bytes: usize) -> Self {
+        Self {
+            max_entries: max_entries.max(1),
+            max_bytes,
+            inner: Mutex::new(EpubAssetCacheInner::default()),
+        }
+    }
+
+    pub fn get(&self, key: &EpubAssetCacheKey) -> Option<CachedEpubAsset> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let idx = inner.entries.iter().position(|(k, _)| k == key)?;
+        let entry = inner.entries.remove(idx);
+        let value = entry.1.clone();
+        inner.entries.push(entry);
+        Some(value)
+    }
+
+    pub fn insert(&self, key: EpubAssetCacheKey, value: CachedEpubAsset) {
+        let entry_bytes = value.bytes.len();
+        if entry_bytes > self.max_bytes {
+            return;
+        }
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut removed_bytes = 0usize;
+        inner.entries.retain(|(k, v)| {
+            let drop_entry = k == &key || (k.0 == key.0 && (k.1 != key.1 || k.2 != key.2));
+            if drop_entry {
+                removed_bytes += v.bytes.len();
+            }
+            !drop_entry
+        });
+        inner.total_bytes = inner.total_bytes.saturating_sub(removed_bytes);
+
+        while !inner.entries.is_empty()
+            && (inner.entries.len() >= self.max_entries
+                || inner.total_bytes.saturating_add(entry_bytes) > self.max_bytes)
+        {
+            let (_, evicted) = inner.entries.remove(0);
+            inner.total_bytes = inner.total_bytes.saturating_sub(evicted.bytes.len());
+        }
+        inner.total_bytes += entry_bytes;
+        inner.entries.push((key, value));
+    }
+
+    pub fn len(&self) -> usize {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entries
+            .len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn total_bytes(&self) -> usize {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .total_bytes
+    }
+}
+
+fn compute_epub_asset_etag(
+    book_id: i64,
+    file_len: u64,
+    mtime_nanos: u128,
+    normalized_asset: &str,
+) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"calibre-epub-asset-v1:");
+    hasher.update(book_id.to_le_bytes());
+    hasher.update(file_len.to_le_bytes());
+    hasher.update(mtime_nanos.to_le_bytes());
+    hasher.update(normalized_asset.as_bytes());
+    let digest = hasher.finalize();
+    format!("\"{}\"", hex::encode(&digest[..16]))
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -1240,8 +1373,9 @@ async fn api_book_chapters(
     }
 
     // Fallback: extract distinct chapters from a sidecar read-along JSON if present.
-    if let Some(readalong_path) = find_readalong_file(library.root(), &book, None)? {
-        let raw = fs::read_to_string(&readalong_path)
+    if let Some(readalong_path) = find_readalong_file(library.root(), &book, None).await? {
+        let raw = tokio::fs::read_to_string(&readalong_path)
+            .await
             .map_err(|e| ApiError::internal(e.to_string()))?;
         let bundle: calibre_formats::ReadAlongBundle = serde_json::from_str(&raw)
             .map_err(|e| ApiError::internal(format!("invalid read-along json: {e}")))?;
@@ -1387,9 +1521,33 @@ fn mime_for_epub_asset(entry_name: &str, reported: &str) -> &'static str {
     }
 }
 
+const ASSET_CACHE_CONTROL: &str = "private, max-age=3600";
+const ASSET_CSP_SANDBOX: &str = "sandbox; default-src 'none'";
+const ASSET_NOSNIFF: &str = "nosniff";
+
+fn attach_asset_headers(resp: &mut Response, etag: &str) {
+    let headers = resp.headers_mut();
+    if let Ok(etag_val) = HeaderValue::from_str(etag) {
+        headers.insert(header::ETAG, etag_val);
+    }
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static(ASSET_NOSNIFF),
+    );
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(ASSET_CSP_SANDBOX),
+    );
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static(ASSET_CACHE_CONTROL),
+    );
+}
+
 async fn api_book_asset(
     State(state): State<AppState>,
     AxumPath((book_id, asset_raw)): AxumPath<(i64, String)>,
+    headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let normalized = validate_epub_asset_path(&asset_raw)?;
     let library = state.current_library().await;
@@ -1402,73 +1560,98 @@ async fn api_book_asset(
         .ok_or_else(|| ApiError::not_found(format!("book {book_id} has no EPUB format")))?;
     let safe_epub = resolve_safe_asset_path(library.root(), &book.path, &epub_fmt.path)?;
 
-    let (bytes, mime) = tokio::task::spawn_blocking(move || -> Result<(Vec<u8>, &'static str), ApiError> {
-        let epub_bytes = fs::read(&safe_epub).map_err(|e| ApiError::internal(e.to_string()))?;
-        let entries = inspect_epub_entries(&epub_bytes)
-            .map_err(|e| ApiError::internal(format!("failed to read EPUB archive: {e}")))?;
+    let meta = tokio::fs::metadata(&safe_epub)
+        .await
+        .map_err(|e| ApiError::internal(format!("failed to read EPUB metadata: {e}")))?;
+    let file_len = meta.len();
+    let mtime_nanos = file_mtime_nanos(&meta);
+    let cache_key = (safe_epub.clone(), file_len, mtime_nanos, normalized.clone());
 
-        let suffix = format!("/{normalized}");
-        let matched = entries
-            .iter()
-            .find(|e| {
-                let clean = e.name.trim_start_matches("./");
-                clean == normalized
+    let cached = if let Some(hit) = state.epub_assets.get(&cache_key) {
+        hit
+    } else {
+        let extract_norm = normalized.clone();
+        let (bytes, mime) =
+            tokio::task::spawn_blocking(move || -> Result<(Vec<u8>, &'static str), ApiError> {
+                let epub_bytes =
+                    fs::read(&safe_epub).map_err(|e| ApiError::internal(e.to_string()))?;
+                let entries = inspect_epub_entries(&epub_bytes).map_err(|e| {
+                    ApiError::internal(format!("failed to read EPUB archive: {e}"))
+                })?;
+
+                let suffix = format!("/{extract_norm}");
+                let matched = entries
+                    .iter()
+                    .find(|e| {
+                        let clean = e.name.trim_start_matches("./");
+                        clean == extract_norm
+                    })
+                    .or_else(|| {
+                        entries.iter().find(|e| {
+                            let clean = e.name.trim_start_matches("./");
+                            clean.ends_with(&suffix)
+                        })
+                    })
+                    .ok_or_else(|| {
+                        ApiError::not_found(format!(
+                            "asset '{extract_norm}' not found in book {book_id}"
+                        ))
+                    })?;
+
+                let entry_name = matched.name.clone();
+                let mime = mime_for_epub_asset(&entry_name, &matched.media_type);
+                let data = read_epub_entry(&epub_bytes, &entry_name).map_err(|e| {
+                    ApiError::internal(format!("failed to extract EPUB asset: {e}"))
+                })?;
+                Ok((data, mime))
             })
-            .or_else(|| {
-                entries.iter().find(|e| {
-                    let clean = e.name.trim_start_matches("./");
-                    clean.ends_with(&suffix)
-                })
-            })
-            .ok_or_else(|| {
-                ApiError::not_found(format!("asset '{normalized}' not found in book {book_id}"))
-            })?;
+            .await
+            .map_err(|e| ApiError::internal(e.to_string()))??;
 
-        let entry_name = matched.name.clone();
-        let mime = mime_for_epub_asset(&entry_name, &matched.media_type);
-        let data = read_epub_entry(&epub_bytes, &entry_name)
-            .map_err(|e| ApiError::internal(format!("failed to extract EPUB asset: {e}")))?;
-        Ok((data, mime))
-    })
-    .await
-    .map_err(|e| ApiError::internal(e.to_string()))??;
+        let etag = compute_epub_asset_etag(book_id, file_len, mtime_nanos, &normalized);
+        let entry = CachedEpubAsset {
+            bytes: Arc::new(bytes),
+            mime,
+            etag,
+        };
+        state.epub_assets.insert(cache_key, entry.clone());
+        entry
+    };
 
-    Ok((
-        StatusCode::OK,
-        [
-            (header::CONTENT_TYPE, HeaderValue::from_static(mime)),
-            (
-                header::X_CONTENT_TYPE_OPTIONS,
-                HeaderValue::from_static("nosniff"),
-            ),
-            (
-                header::CONTENT_SECURITY_POLICY,
-                HeaderValue::from_static("sandbox; default-src 'none'"),
-            ),
-            (
-                header::CACHE_CONTROL,
-                HeaderValue::from_static("private, max-age=3600"),
-            ),
-        ],
-        bytes,
-    )
-        .into_response())
+    if comics_api::etag_matches(&headers, &cached.etag) {
+        let mut resp = StatusCode::NOT_MODIFIED.into_response();
+        attach_asset_headers(&mut resp, &cached.etag);
+        return Ok(resp);
+    }
+
+    let mut resp = Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, HeaderValue::from_static(cached.mime))
+        .body(shared_bytes_body(&cached.bytes))
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+    attach_asset_headers(&mut resp, &cached.etag);
+    Ok(resp)
 }
 
-pub(crate) fn find_readalong_file(
+pub(crate) async fn find_readalong_file(
     library_root: &Path,
     book: &BookRecord,
     edition: Option<&str>,
 ) -> Result<Option<PathBuf>, ApiError> {
     let safe_rel = validate_relative_book_dir(&book.path)?;
     let book_dir = library_root.join(&safe_rel);
-    if !book_dir.is_dir() {
+    if !tokio::fs::metadata(&book_dir)
+        .await
+        .is_ok_and(|m| m.is_dir())
+    {
         return Ok(None);
     }
 
     let mut candidates: Vec<PathBuf> = Vec::new();
-    let entries = fs::read_dir(&book_dir).map_err(|e| ApiError::internal(e.to_string()))?;
-    for entry in entries.flatten() {
+    let mut entries = tokio::fs::read_dir(&book_dir)
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+    while let Ok(Some(entry)) = entries.next_entry().await {
         let path = entry.path();
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
@@ -1493,7 +1676,7 @@ pub(crate) fn find_readalong_file(
     for cand in candidates {
         let safe = resolve_safe_asset_path(library_root, &book.path, &cand)?;
         if let Some(ed) = edition.map(str::trim).filter(|s| !s.is_empty())
-            && let Ok(bytes) = fs::read(&safe)
+            && let Ok(bytes) = tokio::fs::read(&safe).await
             && let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes)
             && let Some(bundle_ed) = val.get("edition").and_then(|v| v.as_str())
             && !bundle_ed.eq_ignore_ascii_case(ed)
@@ -1514,7 +1697,7 @@ async fn api_book_readalong(
     let library = state.current_library().await;
     let book = library.get_book(book_id).await?;
     let Some(path) =
-        find_readalong_file(library.root(), &book, params.edition.as_deref())?
+        find_readalong_file(library.root(), &book, params.edition.as_deref()).await?
     else {
         return Err(ApiError::not_found(format!(
             "no read-along bundle found for book {book_id}"
@@ -1891,5 +2074,141 @@ mod tests {
             list_json["chapters"][0]["block_count"].as_u64(),
             Some(parsed.blocks.len() as u64)
         );
+    }
+
+    #[test]
+    fn epub_asset_cache_enforces_entry_and_byte_limits() {
+        let cache = EpubAssetCache::new(3, 10);
+        let make = |name: &str, bytes: &[u8]| {
+            let key = (PathBuf::from("/lib/book.epub"), 100, 1, name.to_string());
+            let val = CachedEpubAsset {
+                bytes: Arc::new(bytes.to_vec()),
+                mime: "image/png",
+                etag: format!("\"{name}\""),
+            };
+            (key, val)
+        };
+
+        let (k1, v1) = make("a", &[1, 2, 3, 4]);
+        let (k2, v2) = make("b", &[5, 6, 7, 8]);
+        let (k3, v3) = make("c", &[9, 10]);
+        cache.insert(k1.clone(), v1);
+        cache.insert(k2.clone(), v2);
+        assert_eq!(cache.len(), 2);
+        assert_eq!(cache.total_bytes(), 8);
+
+        // Touch k1 so k2 becomes LRU.
+        assert!(cache.get(&k1).is_some());
+
+        // Inserting k3 (2 bytes) fits in 10 bytes with both k1 and k2 (4+4+2=10).
+        cache.insert(k3.clone(), v3);
+        assert_eq!(cache.len(), 3);
+        assert_eq!(cache.total_bytes(), 10);
+
+        // Inserting k4 (3 bytes) evicts LRU (k2, 4 bytes) to fit byte budget (4+2+3=9).
+        let (k4, v4) = make("d", &[11, 12, 13]);
+        cache.insert(k4.clone(), v4);
+        assert!(cache.get(&k2).is_none());
+        assert!(cache.get(&k1).is_some());
+        assert!(cache.get(&k3).is_some());
+        assert!(cache.get(&k4).is_some());
+        assert_eq!(cache.total_bytes(), 9);
+
+        // Entry larger than max_bytes is skipped.
+        let (k_big, v_big) = make("big", &[0; 11]);
+        cache.insert(k_big.clone(), v_big);
+        assert!(cache.get(&k_big).is_none());
+        assert_eq!(cache.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn api_book_asset_returns_etag_304_with_security_headers() {
+        let tmp = TempDir::new().expect("tempdir");
+        let lib = Library::create(tmp.path().join("lib"))
+            .await
+            .expect("create library");
+        let epub_path = tmp.path().join("alice.epub");
+        fs::write(&epub_path, sample_epub_with_image()).expect("write alice.epub");
+        let mut new_book = NewBook::new("Alice");
+        new_book.format_files = vec![epub_path];
+        let book = lib.add_book(new_book).await.expect("add book");
+
+        let state = AppState::new(lib, "Test");
+        let router = build_router(state.clone());
+        let uri = format!("/api/books/{}/assets/images/rabbit.png", book.id);
+
+        let resp1 = router
+            .clone()
+            .oneshot(Request::builder().uri(&uri).body(Body::empty()).unwrap())
+            .await
+            .expect("first asset resp");
+        assert_eq!(resp1.status(), StatusCode::OK);
+        assert_eq!(state.epub_assets.len(), 1);
+        let etag = resp1
+            .headers()
+            .get(header::ETAG)
+            .and_then(|v| v.to_str().ok())
+            .expect("ETag header")
+            .to_string();
+        assert_eq!(
+            resp1
+                .headers()
+                .get(header::X_CONTENT_TYPE_OPTIONS)
+                .and_then(|v| v.to_str().ok()),
+            Some("nosniff")
+        );
+        assert_eq!(
+            resp1
+                .headers()
+                .get(header::CONTENT_SECURITY_POLICY)
+                .and_then(|v| v.to_str().ok()),
+            Some("sandbox; default-src 'none'")
+        );
+        assert_eq!(
+            resp1
+                .headers()
+                .get(header::CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
+            Some("private, max-age=3600")
+        );
+
+        let resp2 = router
+            .oneshot(
+                Request::builder()
+                    .uri(&uri)
+                    .header(header::IF_NONE_MATCH, &etag)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .expect("304 asset resp");
+        assert_eq!(resp2.status(), StatusCode::NOT_MODIFIED);
+        assert_eq!(
+            resp2.headers().get(header::ETAG).and_then(|v| v.to_str().ok()),
+            Some(etag.as_str())
+        );
+        assert_eq!(
+            resp2
+                .headers()
+                .get(header::X_CONTENT_TYPE_OPTIONS)
+                .and_then(|v| v.to_str().ok()),
+            Some("nosniff")
+        );
+        assert_eq!(
+            resp2
+                .headers()
+                .get(header::CONTENT_SECURITY_POLICY)
+                .and_then(|v| v.to_str().ok()),
+            Some("sandbox; default-src 'none'")
+        );
+        assert_eq!(
+            resp2
+                .headers()
+                .get(header::CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
+            Some("private, max-age=3600")
+        );
+        let body = to_bytes(resp2.into_body(), 1024).await.expect("304 body");
+        assert!(body.is_empty());
     }
 }

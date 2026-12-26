@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 use std::io::{Cursor, Read};
 use std::path::Path;
 
+use std::sync::LazyLock;
+
 use regex::Regex;
 use roxmltree::{Document as XmlDoc, Node};
 use serde::{Deserialize, Serialize};
@@ -36,6 +38,12 @@ pub struct ConvertOptions {
     pub generate_toc: bool,
 }
 
+static DEHYPHEN_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"([A-Za-z])-\s+([a-z])").expect("dehyphen regex"));
+
+static WS_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[ \t]{2,}").expect("ws regex"));
+
 /// Apply [`ConvertOptions`] post-processing to a parsed [`Document`].
 pub fn apply_convert_options(mut doc: Document, options: &ConvertOptions) -> Result<Document> {
     let chapter_re = match options.chapter_regex.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
@@ -46,11 +54,6 @@ pub fn apply_convert_options(mut doc: Document, options: &ConvertOptions) -> Res
         None => None,
     };
 
-    let dehyphen_re = Regex::new(r"([A-Za-z])-\s+([a-z])")
-        .map_err(|e| FormatError::InvalidFormat(e.to_string()))?;
-    let ws_re = Regex::new(r"[ \t]{2,}")
-        .map_err(|e| FormatError::InvalidFormat(e.to_string()))?;
-
     let mut rebuilt_chapters: Vec<Chapter> = Vec::new();
     for ch in doc.chapters {
         let mut current_title = ch.title;
@@ -58,8 +61,8 @@ pub fn apply_convert_options(mut doc: Document, options: &ConvertOptions) -> Res
 
         for mut block in ch.blocks {
             if options.heuristic_cleanup {
-                let cleaned = dehyphen_re.replace_all(&block.text, "$1$2");
-                let collapsed = ws_re.replace_all(&cleaned, " ");
+                let cleaned = DEHYPHEN_RE.replace_all(&block.text, "$1$2");
+                let collapsed = WS_RE.replace_all(&cleaned, " ");
                 block.text = collapsed.trim().to_string();
                 if block.text.is_empty() && block.kind != BlockKind::SceneBreak {
                     continue;

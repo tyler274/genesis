@@ -122,6 +122,38 @@ fn extract_ncx_anchors(
     }
 }
 
+fn has_calibre_cover_meta(el: &Element, depth: usize) -> bool {
+    if depth > 128 {
+        return false;
+    }
+    if el.local_name.eq_ignore_ascii_case("meta")
+        && el.attr("name") == Some("calibre:cover")
+        && el.attr("content") == Some("true")
+    {
+        return true;
+    }
+    el.child_elements()
+        .any(|c| has_calibre_cover_meta(c, depth + 1))
+}
+
+fn count_bodies<'a>(el: &'a Element, depth: usize, found: &mut Option<&'a Element>, count: &mut usize) {
+    if depth > 128 || *count >= 2 {
+        return;
+    }
+    if el.local_name.eq_ignore_ascii_case("body") {
+        *count += 1;
+        if found.is_none() {
+            *found = Some(el);
+        }
+    }
+    for c in el.child_elements() {
+        count_bodies(c, depth + 1, found, count);
+        if *count >= 2 {
+            return;
+        }
+    }
+}
+
 /// Parses an EPUB 2/3 archive from raw bytes into a canonical [`Document`].
 pub fn parse_epub_bytes(bytes: &[u8], source_name: &str) -> Result<Document> {
     let mut archive = ZipArchive::new(Cursor::new(bytes))
@@ -359,11 +391,12 @@ pub fn parse_epub_bytes(bytes: &[u8], source_name: &str) -> Result<Document> {
                 ));
             } else {
                 let raw = read_zip_entry(&mut archive, &mitem.href, &mut total_read)?;
-                let text = String::from_utf8_lossy(&raw).replace('\0', "");
+                let text = String::from_utf8_lossy(&raw);
                 let dom = parse_markup(&text);
-                let mut bodies = Vec::new();
-                dom.find_all("body", &mut bodies);
-                if bodies.is_empty() {
+                let mut first_body = None;
+                let mut body_count = 0usize;
+                count_bodies(&dom, 0, &mut first_body, &mut body_count);
+                if body_count == 0 {
                     inventory_slots.push(inventory.len());
                     inventory.push(SourceItem::new(mitem.href.clone(), CoverageStatus::Unresolved, ""));
                     docs.push((
@@ -371,17 +404,10 @@ pub fn parse_epub_bytes(bytes: &[u8], source_name: &str) -> Result<Document> {
                         MarkupInput::Error("Missing document body.".into()),
                     ));
                 } else {
-                    let is_cover_meta = {
-                        let mut metas = Vec::new();
-                        dom.find_all("meta", &mut metas);
-                        metas.iter().any(|m| {
-                            m.attr("name") == Some("calibre:cover")
-                                && m.attr("content") == Some("true")
-                        })
-                    };
-                    if (cover_names.contains(&mitem.href) || is_cover_meta)
-                        && bodies.len() == 1
-                        && bodies[0].iter_text().trim().is_empty()
+                    if body_count == 1
+                        && let Some(body) = first_body
+                        && (cover_names.contains(&mitem.href) || has_calibre_cover_meta(&dom, 0))
+                        && !body.has_non_whitespace_text()
                     {
                         inventory.push(SourceItem::new(
                             mitem.href.clone(),

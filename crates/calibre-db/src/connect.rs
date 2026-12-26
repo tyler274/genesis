@@ -25,6 +25,8 @@ pub async fn connect_sqlite(db_path: &Path, create_if_missing: bool) -> Result<D
         .create_if_missing(create_if_missing)
         .journal_mode(SqliteJournalMode::Delete)
         .foreign_keys(true)
+        .pragma("temp_store", "MEMORY")
+        .pragma("cache_size", "-16000")
         .busy_timeout(std::time::Duration::from_secs(5));
 
     let pool = SqlitePoolOptions::new()
