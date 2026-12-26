@@ -50,8 +50,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 
 # Web SPA host & wasm32 checks
-cargo test --manifest-path crates/calibre-web/Cargo.toml --lib
-cargo check --manifest-path crates/calibre-web/Cargo.toml --target wasm32-unknown-unknown
+cargo test --manifest-path crates/genesis-web/Cargo.toml --lib
+cargo check --manifest-path crates/genesis-web/Cargo.toml --target wasm32-unknown-unknown
 
 # Strict Python typechecking for differential harnesses
 mypy --strict --ignore-missing-imports tests/differential/*.py

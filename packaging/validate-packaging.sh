@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Local cross-platform packaging validator for calibre-rs.
+# Local cross-platform packaging validator for Genesis.
 # Validates Nix flake, shell/OpenRC/APKBUILD scripts, XML manifests,
 # FreeDesktop .desktop entry, RPM spec, release CI YAML, builds & inspects
 # a real .deb archive, checks copyright fixture exclusions, and reports
@@ -173,10 +173,10 @@ else
 fi
 
 if command -v nix >/dev/null 2>&1; then
-  FLAKE_STAGE="$(mktemp -d "${TMPDIR:-/tmp}/calibre-rs-flake.XXXXXX")"
+  FLAKE_STAGE="$(mktemp -d "${TMPDIR:-/tmp}/genesis-flake.XXXXXX")"
   mkdir -p "${FLAKE_STAGE}/packaging/flatpak"
   cp "${REPO_ROOT}/flake.nix" "${REPO_ROOT}/Cargo.toml" "${REPO_ROOT}/Cargo.lock" "${REPO_ROOT}/rust-toolchain.toml" "${FLAKE_STAGE}/"
-  cp "${REPO_ROOT}/packaging/flatpak/moe.dabney.calibrers.desktop" "${REPO_ROOT}/packaging/flatpak/moe.dabney.calibrers.metainfo.xml" "${FLAKE_STAGE}/packaging/flatpak/"
+  cp "${REPO_ROOT}/packaging/flatpak/moe.dabney.genesis.desktop" "${REPO_ROOT}/packaging/flatpak/moe.dabney.genesis.metainfo.xml" "${FLAKE_STAGE}/packaging/flatpak/"
   [ -f "${REPO_ROOT}/flake.lock" ] && cp "${REPO_ROOT}/flake.lock" "${FLAKE_STAGE}/"
   NIX_SHOW_ERR="$(timeout 30 nix flake show --offline --no-write-lock-file "path:${FLAKE_STAGE}" 2>&1)" && NIX_RC=0 || NIX_RC=$?
   rm -rf "${FLAKE_STAGE}"
@@ -210,7 +210,7 @@ done
 for posix_file in \
   "${REPO_ROOT}/packaging/deb/postinst" \
   "${REPO_ROOT}/packaging/alpine/APKBUILD" \
-  "${REPO_ROOT}/packaging/alpine/calibre-rs.initd"; do
+  "${REPO_ROOT}/packaging/alpine/genesis.initd"; do
   if sh -n "${posix_file}"; then
     pass "sh -n ${posix_file#"${REPO_ROOT}/"}"
   else
@@ -219,27 +219,27 @@ for posix_file in \
 done
 
 section "3. XML manifests (AppStream metainfo & WiX v4)"
-validate_xml_file "${REPO_ROOT}/packaging/flatpak/moe.dabney.calibrers.metainfo.xml"
-validate_xml_file "${REPO_ROOT}/packaging/windows/calibre-rs.wxs"
+validate_xml_file "${REPO_ROOT}/packaging/flatpak/moe.dabney.genesis.metainfo.xml"
+validate_xml_file "${REPO_ROOT}/packaging/windows/genesis.wxs"
 
 section "4. FreeDesktop .desktop entry validation"
-validate_desktop_file "${REPO_ROOT}/packaging/flatpak/moe.dabney.calibrers.desktop"
+validate_desktop_file "${REPO_ROOT}/packaging/flatpak/moe.dabney.genesis.desktop"
 
 section "5. RPM spec, Flatpak manifest, Windows NSIS/PS1, macOS Homebrew, and Release CI checks"
-SPEC="${REPO_ROOT}/packaging/rpm/calibre-rs.spec"
+SPEC="${REPO_ROOT}/packaging/rpm/genesis.spec"
 SPEC_OK=1
-for tok in '^Name:' '^Version:' '^Release:' '^License:' '^%package cli' '^%package server' '^%install' '^%post server' '%systemd_post calibre-rs\.service' '^%files$' '^%files cli$' '^%files server$' '^%changelog'; do
+for tok in '^Name:' '^Version:' '^Release:' '^License:' '^%package cli' '^%package server' '^%install' '^%post server' '%systemd_post genesis\.service' '^%files$' '^%files cli$' '^%files server$' '^%changelog'; do
   if ! grep -qE "${tok}" "${SPEC}"; then
     echo "    RPM spec missing required section/tag: ${tok}" >&2
     SPEC_OK=0
   fi
 done
-[ "${SPEC_OK}" -eq 1 ] && pass "RPM spec structure OK: packaging/rpm/calibre-rs.spec" || fail "RPM spec missing sections"
+[ "${SPEC_OK}" -eq 1 ] && pass "RPM spec structure OK: packaging/rpm/genesis.spec" || fail "RPM spec missing sections"
 
-if grep -qE '^id: moe\.dabney\.calibrers' "${REPO_ROOT}/packaging/flatpak/moe.dabney.calibrers.yml" \
-  && grep -qE '^command: calibre-server-rs' "${REPO_ROOT}/packaging/flatpak/moe.dabney.calibrers.yml" \
-  && ! grep -q $'\t' "${REPO_ROOT}/packaging/flatpak/moe.dabney.calibrers.yml"; then
-  pass "Flatpak manifest structure OK (no tabs): packaging/flatpak/moe.dabney.calibrers.yml"
+if grep -qE '^id: moe\.dabney\.genesis' "${REPO_ROOT}/packaging/flatpak/moe.dabney.genesis.yml" \
+  && grep -qE '^command: genesis-server' "${REPO_ROOT}/packaging/flatpak/moe.dabney.genesis.yml" \
+  && ! grep -q $'\t' "${REPO_ROOT}/packaging/flatpak/moe.dabney.genesis.yml"; then
+  pass "Flatpak manifest structure OK (no tabs): packaging/flatpak/moe.dabney.genesis.yml"
 else
   fail "Flatpak manifest check failed"
 fi
@@ -263,8 +263,8 @@ else
   fail "Release CI workflow check failed"
 fi
 
-if grep -q 'Section "Calibre-RS Core"' "${REPO_ROOT}/packaging/windows/calibre-rs.nsi" \
-  && grep -q 'Section "Uninstall"' "${REPO_ROOT}/packaging/windows/calibre-rs.nsi" \
+if grep -q 'Section "Genesis Core"' "${REPO_ROOT}/packaging/windows/genesis.nsi" \
+  && grep -q 'Section "Uninstall"' "${REPO_ROOT}/packaging/windows/genesis.nsi" \
   && grep -q 'wix build' "${REPO_ROOT}/packaging/windows/package-windows.ps1" \
   && grep -q 'makensis' "${REPO_ROOT}/packaging/windows/package-windows.ps1"; then
   pass "Windows NSIS & PowerShell scripts OK"
@@ -272,15 +272,15 @@ else
   fail "Windows packaging script check failed"
 fi
 
-if grep -q 'class CalibreRs < Formula' "${REPO_ROOT}/packaging/macos/calibre-rs.rb" \
-  && grep -q 'service do' "${REPO_ROOT}/packaging/macos/calibre-rs.rb"; then
-  pass "Homebrew formula structure OK: packaging/macos/calibre-rs.rb"
+if grep -q 'class Genesis < Formula' "${REPO_ROOT}/packaging/macos/genesis.rb" \
+  && grep -q 'service do' "${REPO_ROOT}/packaging/macos/genesis.rb"; then
+  pass "Homebrew formula structure OK: packaging/macos/genesis.rb"
 else
   fail "Homebrew formula check failed"
 fi
 
 section "6. Real Debian (.deb) build & archive inspection"
-if [ "${SKIP_DEB_BUILD:-0}" = "1" ] && [ ! -x "${REPO_ROOT}/target/release/calibredb-rs" ]; then
+if [ "${SKIP_DEB_BUILD:-0}" = "1" ] && [ ! -x "${REPO_ROOT}/target/release/genesis-db" ]; then
   skip "SKIP_DEB_BUILD=1 and release binaries not built; skipping .deb build & inspection"
 else
   DEB_ARGS=()
@@ -288,8 +288,8 @@ else
     DEB_ARGS+=(--skip-build)
   fi
   if "${REPO_ROOT}/packaging/deb/build-deb.sh" "${DEB_ARGS[@]}"; then
-  DEB_FILE="$(ls -1 "${REPO_ROOT}"/target/packages/calibre-rs_*_amd64.deb | head -n 1)"
-  DEB_TMP="$(mktemp -d "${TMPDIR:-/tmp}/calibre-deb-verify.XXXXXX")"
+  DEB_FILE="$(ls -1 "${REPO_ROOT}"/target/packages/genesis_*_amd64.deb | head -n 1)"
+  DEB_TMP="$(mktemp -d "${TMPDIR:-/tmp}/genesis-deb-verify.XXXXXX")"
   trap 'rm -rf "${DEB_TMP}"' EXIT
 
   MEMBERS="$(ar t "${DEB_FILE}" | tr '\n' ' ' | sed 's/ *$//')"
@@ -331,24 +331,24 @@ else
 
   DATA_OK=1
   for req in \
-    usr/bin/calibredb-rs \
-    usr/bin/ebook-convert-rs \
-    usr/bin/audiobook-rs \
-    usr/bin/calibre-server-rs \
-    usr/bin/calibre-migrate-rs \
-    usr/share/calibre-rs/web/index.html \
-    usr/share/calibre-rs/web/calibre_web.js \
-    usr/share/calibre-rs/web/calibre_web_bg.wasm \
-    usr/share/calibre-rs/web/styles.css \
-    usr/share/calibre-rs/web/a11y.css \
-    usr/share/calibre-rs/web/genesis-theme.css \
-    usr/share/calibre-rs/web/brand/genesis-emblem.png \
-    usr/share/calibre-rs/web/brand/genesis-hero-banner.png \
-    usr/share/calibre-rs/web/brand/genesis-login-tome.png \
-    usr/share/calibre-rs/web/brand/genesis-steam-capsule.png \
-    usr/share/applications/moe.dabney.calibrers.desktop \
-    usr/share/metainfo/moe.dabney.calibrers.metainfo.xml \
-    lib/systemd/system/calibre-rs.service; do
+    usr/bin/genesis-db \
+    usr/bin/genesis-convert \
+    usr/bin/genesis-audiobook \
+    usr/bin/genesis-server \
+    usr/bin/genesis-migrate \
+    usr/share/genesis/web/index.html \
+    usr/share/genesis/web/genesis_web.js \
+    usr/share/genesis/web/genesis_web_bg.wasm \
+    usr/share/genesis/web/styles.css \
+    usr/share/genesis/web/a11y.css \
+    usr/share/genesis/web/genesis-theme.css \
+    usr/share/genesis/web/brand/genesis-emblem.png \
+    usr/share/genesis/web/brand/genesis-hero-banner.png \
+    usr/share/genesis/web/brand/genesis-login-tome.png \
+    usr/share/genesis/web/brand/genesis-steam-capsule.png \
+    usr/share/applications/moe.dabney.genesis.desktop \
+    usr/share/metainfo/moe.dabney.genesis.metainfo.xml \
+    lib/systemd/system/genesis.service; do
     if [ ! -e "${DEB_TMP}/data/${req}" ]; then
       echo "    missing payload file in data.tar.gz: ${req}" >&2
       DATA_OK=0
@@ -389,16 +389,16 @@ INSTALLED_TARGETS="$(rustup target list --installed --toolchain 1.99.1 2>/dev/nu
 for target in x86_64-pc-windows-gnu aarch64-apple-darwin wasm32-unknown-unknown; do
   if printf '%s\n' "${INSTALLED_TARGETS}" | grep -qx "${target}"; then
     if [ "${target}" = "wasm32-unknown-unknown" ]; then
-      if (cd "${REPO_ROOT}" && rustup run 1.99.1 cargo check -p calibre-studio --no-default-features --target "${target}" --offline 2>&1); then
-        pass "cross-check calibre-studio (${target})"
+      if (cd "${REPO_ROOT}" && rustup run 1.99.1 cargo check -p genesis-studio --no-default-features --target "${target}" --offline 2>&1); then
+        pass "cross-check genesis-studio (${target})"
       else
-        fail "cross-check calibre-studio (${target})"
+        fail "cross-check genesis-studio (${target})"
       fi
     else
-      if (cd "${REPO_ROOT}" && rustup run 1.99.1 cargo check -p calibre-formats --target "${target}" --offline 2>&1); then
-        pass "cross-check calibre-formats (${target})"
+      if (cd "${REPO_ROOT}" && rustup run 1.99.1 cargo check -p genesis-formats --target "${target}" --offline 2>&1); then
+        pass "cross-check genesis-formats (${target})"
       else
-        fail "cross-check calibre-formats (${target})"
+        fail "cross-check genesis-formats (${target})"
       fi
     fi
   else

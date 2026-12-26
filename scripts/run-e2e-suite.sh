@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# One-command local end-to-end verification runner for calibre-rs.
+# One-command local end-to-end verification runner for Genesis.
 # Runs:
 #   1. Hygiene checks (zero rusqlite dependencies, zero tracked book files, bash -n)
 #   2. Workspace unit & integration tests (cargo test --workspace --offline)
 #   3. Strict CI=1 Gutenberg corpus validation (when .cache/gutenberg exists)
-#   4. Property & Fuzz-Corpus tests (calibre-formats, calibre-reader, calibre-studio, voicebox-core)
-#   5. Chaos Monkey & Red-Team Regression tests (calibre-server --test chaos_monkey)
+#   4. Property & Fuzz-Corpus tests (genesis-formats, genesis-reader, genesis-studio, voicebox-core)
+#   5. Chaos Monkey & Red-Team Regression tests (genesis-server --test chaos_monkey)
 #   6. Comic & Mihon Parity tests (comics_tests, mihon_local_tests, comics_api, mihon_parity_api)
-#   7. Full E2E journey test (calibredb-rs -> ebook-convert-rs -> audiobook-rs ->
-#      live calibre-server-rs -> OpenAudible/Kindle/.crlib.zip -> calibre-migrate-rs)
-#   8. calibre-web host tests & wasm32 checks (if toolchain available)
-#   9. calibre-tauri tests (auto-wraps with nix-shell if webkit2gtk-4.1 missing)
+#   7. Full E2E journey test (genesis-db -> genesis-convert -> genesis-audiobook ->
+#      live genesis-server -> OpenAudible/Kindle/.crlib.zip -> genesis-migrate)
+#   8. genesis-web host tests & wasm32 checks (if toolchain available)
+#   9. genesis-tauri tests (auto-wraps with nix-shell if webkit2gtk-4.1 missing)
 #  10. Desktop Embedded Full-Workflow & Chaos tests (desktop_workflows_and_chaos)
-#  11. calibre-steam tests
+#  11. genesis-steam tests
 #  12. voicebox-rs workspace tests (when ../voicebox-rs/Cargo.toml exists)
 #  13. Differential director & live server/GUI parity harness (diff_director_and_gui.py)
 #  14. Packaging validation (packaging/validate-packaging.sh)
@@ -85,7 +85,7 @@ section "1. Hygiene checks (zero rusqlite, shell syntax)"
 if grep -rnE '^\s*rusqlite\s*=|name\s*=\s*"rusqlite"' Cargo.toml Cargo.lock crates/ apps/ --include='Cargo.toml' --include='Cargo.lock' 2>/dev/null; then
   fail "forbidden rusqlite dependency detected"
 else
-  pass "zero rusqlite dependencies in calibre-rs"
+  pass "zero rusqlite dependencies in genesis"
 fi
 
 if bash -n scripts/*.sh; then
@@ -103,17 +103,17 @@ fi
 
 section "3. Gutenberg corpus validation (CI=1)"
 if [ -d ".cache/gutenberg" ]; then
-  if CI=1 cargo test -p calibre-formats --test gutenberg_corpus --offline -- --nocapture; then
-    pass "CI=1 calibre-formats gutenberg_corpus"
+  if CI=1 cargo test -p genesis-formats --test gutenberg_corpus --offline -- --nocapture; then
+    pass "CI=1 genesis-formats gutenberg_corpus"
   else
-    fail "CI=1 calibre-formats gutenberg_corpus"
+    fail "CI=1 genesis-formats gutenberg_corpus"
   fi
 else
   skip ".cache/gutenberg not present"
 fi
 
 section "4. Property & Fuzz-Corpus tests (property_and_fuzz)"
-for crate in calibre-formats calibre-reader calibre-studio; do
+for crate in genesis-formats genesis-reader genesis-studio; do
   if cargo test -p "${crate}" --test property_and_fuzz --offline; then
     pass "${crate} property_and_fuzz"
   else
@@ -131,18 +131,18 @@ else
 fi
 
 section "5. Chaos Monkey & Red-Team Regression tests (chaos_monkey)"
-if cargo test -p calibre-server --test chaos_monkey --offline; then
-  pass "calibre-server chaos_monkey"
+if cargo test -p genesis-server --test chaos_monkey --offline; then
+  pass "genesis-server chaos_monkey"
 else
-  fail "calibre-server chaos_monkey"
+  fail "genesis-server chaos_monkey"
 fi
 
 section "6. Comic & Mihon Parity tests (comics_tests, mihon_local_tests, comics_api, mihon_parity_api)"
 for spec in \
-  "calibre-formats:comics_tests" \
-  "calibre-formats:mihon_local_tests" \
-  "calibre-server:comics_api" \
-  "calibre-server:mihon_parity_api"; do
+  "genesis-formats:comics_tests" \
+  "genesis-formats:mihon_local_tests" \
+  "genesis-server:comics_api" \
+  "genesis-server:mihon_parity_api"; do
   crate="${spec%%:*}"
   test_name="${spec#*:}"
   if cargo test -p "${crate}" --test "${test_name}" --offline; then
@@ -153,54 +153,54 @@ for spec in \
 done
 
 section "7. Full cross-OS E2E journey (e2e_full_journey)"
-if cargo test -p calibre-cli --test e2e_full_journey --offline -- --nocapture; then
-  pass "cargo test -p calibre-cli --test e2e_full_journey --offline -- --nocapture"
+if cargo test -p genesis-cli --test e2e_full_journey --offline -- --nocapture; then
+  pass "cargo test -p genesis-cli --test e2e_full_journey --offline -- --nocapture"
 else
-  fail "cargo test -p calibre-cli --test e2e_full_journey --offline -- --nocapture"
+  fail "cargo test -p genesis-cli --test e2e_full_journey --offline -- --nocapture"
 fi
 
-section "8. calibre-web host tests & WASM check"
-if [ -f "crates/calibre-web/Cargo.toml" ]; then
+section "8. genesis-web host tests & WASM check"
+if [ -f "crates/genesis-web/Cargo.toml" ]; then
   if command -v rustup >/dev/null 2>&1 && rustup toolchain list 2>/dev/null | grep -q "^${WASM_TOOLCHAIN}"; then
-    if env -u RUSTUP_TOOLCHAIN PATH="$(clean_rustup_path)" rustup run "${WASM_TOOLCHAIN}" cargo test --manifest-path crates/calibre-web/Cargo.toml --offline; then
-      pass "calibre-web host tests (Rust ${WASM_TOOLCHAIN})"
+    if env -u RUSTUP_TOOLCHAIN PATH="$(clean_rustup_path)" rustup run "${WASM_TOOLCHAIN}" cargo test --manifest-path crates/genesis-web/Cargo.toml --offline; then
+      pass "genesis-web host tests (Rust ${WASM_TOOLCHAIN})"
     else
-      fail "calibre-web host tests (Rust ${WASM_TOOLCHAIN})"
+      fail "genesis-web host tests (Rust ${WASM_TOOLCHAIN})"
     fi
 
     if rustup target list --installed --toolchain "${WASM_TOOLCHAIN}" 2>/dev/null | grep -qx "wasm32-unknown-unknown"; then
-      if env -u RUSTUP_TOOLCHAIN PATH="$(clean_rustup_path)" rustup run "${WASM_TOOLCHAIN}" cargo check -p calibre-studio --no-default-features --target wasm32-unknown-unknown --offline; then
-        pass "calibre-studio wasm32-unknown-unknown check"
+      if env -u RUSTUP_TOOLCHAIN PATH="$(clean_rustup_path)" rustup run "${WASM_TOOLCHAIN}" cargo check -p genesis-studio --no-default-features --target wasm32-unknown-unknown --offline; then
+        pass "genesis-studio wasm32-unknown-unknown check"
       else
-        fail "calibre-studio wasm32-unknown-unknown check"
+        fail "genesis-studio wasm32-unknown-unknown check"
       fi
 
-      if env -u RUSTUP_TOOLCHAIN PATH="$(clean_rustup_path)" rustup run "${WASM_TOOLCHAIN}" cargo test --manifest-path crates/calibre-web/Cargo.toml --target wasm32-unknown-unknown --no-run --offline; then
-        pass "calibre-web wasm32-unknown-unknown test compile"
+      if env -u RUSTUP_TOOLCHAIN PATH="$(clean_rustup_path)" rustup run "${WASM_TOOLCHAIN}" cargo test --manifest-path crates/genesis-web/Cargo.toml --target wasm32-unknown-unknown --no-run --offline; then
+        pass "genesis-web wasm32-unknown-unknown test compile"
       else
-        fail "calibre-web wasm32-unknown-unknown test compile"
+        fail "genesis-web wasm32-unknown-unknown test compile"
       fi
     else
       skip "wasm32-unknown-unknown target not installed on Rust ${WASM_TOOLCHAIN}"
     fi
   elif command -v cargo >/dev/null 2>&1; then
-    if cargo test --manifest-path crates/calibre-web/Cargo.toml --offline; then
-      pass "calibre-web host tests (default cargo)"
+    if cargo test --manifest-path crates/genesis-web/Cargo.toml --offline; then
+      pass "genesis-web host tests (default cargo)"
     else
-      fail "calibre-web host tests (default cargo)"
+      fail "genesis-web host tests (default cargo)"
     fi
   else
-    skip "cargo/rustup not available for calibre-web tests"
+    skip "cargo/rustup not available for genesis-web tests"
   fi
 else
-  skip "crates/calibre-web/Cargo.toml not present"
+  skip "crates/genesis-web/Cargo.toml not present"
 fi
 
 run_tauri_cargo_test() {
   local label="$1"
   shift
   if pkg-config --exists webkit2gtk-4.1 2>/dev/null; then
-    if cargo test --manifest-path apps/calibre-tauri/src-tauri/Cargo.toml "$@" --offline; then
+    if cargo test --manifest-path apps/genesis-tauri/src-tauri/Cargo.toml "$@" --offline; then
       pass "${label}"
     else
       fail "${label}"
@@ -216,7 +216,7 @@ run_tauri_cargo_test() {
       fi
       tauri_cmd+="; "
     fi
-    tauri_cmd+="cargo test --manifest-path apps/calibre-tauri/src-tauri/Cargo.toml"
+    tauri_cmd+="cargo test --manifest-path apps/genesis-tauri/src-tauri/Cargo.toml"
     local arg
     for arg in "$@"; do
       tauri_cmd+=" $(printf '%q' "${arg}")"
@@ -228,36 +228,36 @@ run_tauri_cargo_test() {
     else
       fail "${label} (nix-shell)"
     fi
-  elif cargo test --manifest-path apps/calibre-tauri/src-tauri/Cargo.toml "$@" --offline; then
+  elif cargo test --manifest-path apps/genesis-tauri/src-tauri/Cargo.toml "$@" --offline; then
     pass "${label}"
   else
     fail "${label}"
   fi
 }
 
-section "9. calibre-tauri tests"
-if [ -f "apps/calibre-tauri/src-tauri/Cargo.toml" ]; then
-  run_tauri_cargo_test "calibre-tauri tests"
+section "9. genesis-tauri tests"
+if [ -f "apps/genesis-tauri/src-tauri/Cargo.toml" ]; then
+  run_tauri_cargo_test "genesis-tauri tests"
 else
-  skip "apps/calibre-tauri/src-tauri/Cargo.toml not present"
+  skip "apps/genesis-tauri/src-tauri/Cargo.toml not present"
 fi
 
 section "10. Desktop Embedded Full-Workflow & Chaos tests (desktop_workflows_and_chaos)"
-if [ -f "apps/calibre-tauri/src-tauri/Cargo.toml" ]; then
-  run_tauri_cargo_test "calibre-tauri desktop_workflows_and_chaos" --test desktop_workflows_and_chaos
+if [ -f "apps/genesis-tauri/src-tauri/Cargo.toml" ]; then
+  run_tauri_cargo_test "genesis-tauri desktop_workflows_and_chaos" --test desktop_workflows_and_chaos
 else
-  skip "apps/calibre-tauri/src-tauri/Cargo.toml not present"
+  skip "apps/genesis-tauri/src-tauri/Cargo.toml not present"
 fi
 
-section "11. calibre-steam tests"
-if [ -f "crates/calibre-steam/Cargo.toml" ]; then
-  if cargo test --manifest-path crates/calibre-steam/Cargo.toml --offline; then
-    pass "calibre-steam tests"
+section "11. genesis-steam tests"
+if [ -f "crates/genesis-steam/Cargo.toml" ]; then
+  if cargo test --manifest-path crates/genesis-steam/Cargo.toml --offline; then
+    pass "genesis-steam tests"
   else
-    fail "calibre-steam tests"
+    fail "genesis-steam tests"
   fi
 else
-  skip "crates/calibre-steam/Cargo.toml not present"
+  skip "crates/genesis-steam/Cargo.toml not present"
 fi
 
 section "12. voicebox-rs workspace tests"
@@ -280,8 +280,8 @@ elif [ ! -f "${DIRECTOR_PY}" ]; then
   skip "director.py not found at ${DIRECTOR_PY}"
 else
   # Ensure binaries invoked by the differential harness are built.
-  if cargo build --offline -p calibre-cli --bin calibredb-rs -p calibre-server --bin calibre-server-rs -p calibre-devices --bin calibre-migrate-rs \
-    && cargo build --offline -p calibre-studio --example bench_llm_direction; then
+  if cargo build --offline -p genesis-cli --bin genesis-db -p genesis-server --bin genesis-server -p genesis-devices --bin genesis-migrate \
+    && cargo build --offline -p genesis-studio --example bench_llm_direction; then
     if command -v python3 >/dev/null 2>&1; then
       if python3 "${DIFF_SCRIPT}"; then
         pass "python3 ${DIFF_SCRIPT}"

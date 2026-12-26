@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Generate UI locale JSON bundles via the Gemini Interactions API.
 
-Loads the English baseline strings from `crates/calibre-i18n/src/locales.rs`,
+Loads the English baseline strings from `crates/genesis-i18n/src/locales.rs`,
 constructs strict structured-output requests for `POST /v1beta/interactions`,
 verifies `{placeholder}` preservation on every translated value, and writes
-`{out_dir}/{lang}.json` matching the `calibre_i18n::LocaleBundle` schema.
+`{out_dir}/{lang}.json` matching the `genesis_i18n::LocaleBundle` schema.
 
 Usage:
     python3 scripts/translate-locales-gemini.py --dry-run --langs he,ar,ja,vi,yo
@@ -26,8 +26,8 @@ from typing import Final, Sequence, TypedDict
 DEFAULT_BASE_URL: Final[str] = "https://generativelanguage.googleapis.com"
 DEFAULT_MODEL: Final[str] = "gemini-4-neon"
 RECOMMENDED_MODELS: Final[tuple[str, ...]] = ("gemini-4-neon", "gemini-4-helium")
-DEFAULT_OUT_DIR: Final[Path] = Path("crates/calibre-i18n/generated-locales")
-DEFAULT_LOCALES_RS: Final[Path] = Path("crates/calibre-i18n/src/locales.rs")
+DEFAULT_OUT_DIR: Final[Path] = Path("crates/genesis-i18n/generated-locales")
+DEFAULT_LOCALES_RS: Final[Path] = Path("crates/genesis-i18n/src/locales.rs")
 
 RTL_LANGS: Final[frozenset[str]] = frozenset(
     {"ar", "arz", "ary", "he", "arc", "syr", "ur", "fa", "ps", "ckb", "bal", "sd", "ks", "dv", "ug", "yi"}
@@ -203,7 +203,7 @@ def call_gemini_interactions(
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Translate calibre-i18n UI locale packs via Gemini Interactions API."
+        description="Translate genesis-i18n UI locale packs via Gemini Interactions API."
     )
     parser.add_argument(
         "--langs",

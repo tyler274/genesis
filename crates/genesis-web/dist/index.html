@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="color-scheme" content="dark light" />
+  <meta name="theme-color" content="#0C0F1D" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" content="#F6F0E4" media="(prefers-color-scheme: light)" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Genesis" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="/brand/genesis-emblem.png" />
+  <link rel="icon" type="image/png" href="/brand/genesis-icon-round.png" />
+  <title>Genesis: As I've Written — Library &amp; Audiobook Studio</title>
+  <script>
+    (function () {
+      try {
+        function getGenesisItem(key) {
+          var v = localStorage.getItem(key);
+          if (v !== null) return v;
+          if (key.indexOf("genesis_") === 0) {
+            return localStorage.getItem("calibre_web_" + key.slice(8));
+          }
+          return null;
+        }
+        var saved = getGenesisItem("genesis_theme");
+        if (saved === "light" || saved === "dark") {
+          document.documentElement.setAttribute("data-theme", saved);
+        }
+        if (getGenesisItem("genesis_eink_mode") === "true") {
+          document.documentElement.setAttribute("data-eink-mode", "true");
+        }
+        var rawA11y = getGenesisItem("genesis_a11y_v1");
+        if (rawA11y) {
+          var a11y = JSON.parse(rawA11y);
+          var root = document.documentElement;
+          root.setAttribute("data-contrast", a11y.high_contrast ? "high" : "normal");
+          root.setAttribute("data-reduced-motion", a11y.reduced_motion ? "true" : "false");
+          root.setAttribute("data-large-targets", a11y.large_targets ? "true" : "false");
+          root.setAttribute("data-dyslexia-font", a11y.dyslexia_font ? "true" : "false");
+          root.setAttribute("data-simple-mode", a11y.simple_mode ? "true" : "false");
+          var scale = Number(a11y.ui_scale_pct);
+          if (scale === 100 || scale === 115 || scale === 130 || scale === 150) {
+            root.setAttribute("data-ui-scale", String(scale));
+          }
+        }
+      } catch (_) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/a11y.css" />
+  <link rel="stylesheet" href="/genesis-theme.css" />
+</head>
+<body>
+  <div id="app-loading" style="min-height:100vh;display:flex;align-items:center;justify-content:center;font-family:Georgia,serif;opacity:0.82;letter-spacing:0.02em;">
+    Opening Genesis: As I've Written&hellip;
+  </div>
+  <noscript>Genesis: As I've Written requires JavaScript/WebAssembly enabled.</noscript>
+  <script type="module">
+    import init from "/genesis_web.js";
+    init("/genesis_web_bg.wasm").then(() => {
+      const el = document.getElementById("app-loading");
+      if (el) el.remove();
+    }).catch((err) => {
+      const el = document.getElementById("app-loading");
+      if (el) {
+        el.textContent = "Failed to load WebAssembly bundle: " + err;
+      }
+      console.error(err);
+    });
+  </script>
+</body>
+</html>

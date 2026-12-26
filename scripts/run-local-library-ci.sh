@@ -27,11 +27,11 @@ trap 'rm -f "$BEFORE_SNAP" "$AFTER_SNAP"' EXIT
 echo "[1/4] Snapshotting $BOOKS_DIR (read-only integrity check)..."
 snapshot_dir "$BOOKS_DIR" > "$BEFORE_SNAP"
 
-echo "[2/4] Running calibre-formats real_books_corpus (release, --ignored)..."
-(cd "$REPO_ROOT" && cargo test --release -p calibre-formats --test real_books_corpus --offline -- --ignored --nocapture)
+echo "[2/4] Running genesis-formats real_books_corpus (release, --ignored)..."
+(cd "$REPO_ROOT" && cargo test --release -p genesis-formats --test real_books_corpus --offline -- --ignored --nocapture)
 
-echo "[3/4] Running calibre-reader whispersync_corpus (release, --ignored)..."
-(cd "$REPO_ROOT" && cargo test --release -p calibre-reader --test whispersync_corpus --offline -- --ignored --nocapture)
+echo "[3/4] Running genesis-reader whispersync_corpus (release, --ignored)..."
+(cd "$REPO_ROOT" && cargo test --release -p genesis-reader --test whispersync_corpus --offline -- --ignored --nocapture)
 
 echo "[4/4] Verifying zero mutations inside $BOOKS_DIR..."
 snapshot_dir "$BOOKS_DIR" > "$AFTER_SNAP"

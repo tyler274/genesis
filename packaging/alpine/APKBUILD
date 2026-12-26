@@ -1,8 +1,8 @@
-# Maintainer: calibre-rs maintainers <maintainers@dabney.moe>
-pkgname=calibre-rs
+# Maintainer: Genesis maintainers <maintainers@dabney.moe>
+pkgname=genesis
 pkgver=0.1.0
 pkgrel=0
-pkgdesc="Genesis: As I've Written (calibre-rs) — pure-Rust e-book library, OPDS server, reader, audiobook studio, and full-DB backups"
+pkgdesc="Genesis: As I've Written — pure-Rust e-book library, OPDS server, reader, audiobook studio, and full-DB backups"
 url="https://github.com/tyler274/genesis"
 arch="x86_64 aarch64"
 license="GPL-3.0-or-later"
@@ -14,7 +14,7 @@ subpackages="
 	$pkgname-openrc
 	"
 source="$pkgname-$pkgver.tar.gz::https://github.com/tyler274/genesis/archive/refs/tags/v$pkgver.tar.gz
-	calibre-rs.initd
+	genesis.initd
 	"
 options="net"
 
@@ -25,15 +25,15 @@ prepare() {
 
 build() {
 	cargo build --release --frozen \
-		--package calibre-cli \
-		--package calibre-server \
-		--package calibre-devices
+		--package genesis-cli \
+		--package genesis-server \
+		--package genesis-devices
 }
 
 check() {
 	cargo test --release --frozen \
-		--package calibre-db \
-		--package calibre-formats
+		--package genesis-db \
+		--package genesis-formats
 }
 
 package() {
@@ -45,39 +45,39 @@ cli() {
 	pkgdesc="$pkgdesc (CLI tools)"
 	depends="sqlite-libs"
 
-	install -Dm755 "$builddir/target/release/calibredb-rs" \
-		"$subpkgdir/usr/bin/calibredb-rs"
-	install -Dm755 "$builddir/target/release/ebook-convert-rs" \
-		"$subpkgdir/usr/bin/ebook-convert-rs"
-	install -Dm755 "$builddir/target/release/audiobook-rs" \
-		"$subpkgdir/usr/bin/audiobook-rs"
-	install -Dm755 "$builddir/target/release/calibre-migrate-rs" \
-		"$subpkgdir/usr/bin/calibre-migrate-rs"
+	install -Dm755 "$builddir/target/release/genesis-db" \
+		"$subpkgdir/usr/bin/genesis-db"
+	install -Dm755 "$builddir/target/release/genesis-convert" \
+		"$subpkgdir/usr/bin/genesis-convert"
+	install -Dm755 "$builddir/target/release/genesis-audiobook" \
+		"$subpkgdir/usr/bin/genesis-audiobook"
+	install -Dm755 "$builddir/target/release/genesis-migrate" \
+		"$subpkgdir/usr/bin/genesis-migrate"
 }
 
 server() {
 	pkgdesc="$pkgdesc (OPDS/Web server)"
 	depends="sqlite-libs"
 
-	install -Dm755 "$builddir/target/release/calibre-server-rs" \
-		"$subpkgdir/usr/bin/calibre-server-rs"
+	install -Dm755 "$builddir/target/release/genesis-server" \
+		"$subpkgdir/usr/bin/genesis-server"
 
-	if [ -d "$builddir/crates/calibre-web/dist" ]; then
-		mkdir -p "$subpkgdir/usr/share/calibre-rs/web"
-		cp -r "$builddir/crates/calibre-web/dist/." \
-			"$subpkgdir/usr/share/calibre-rs/web/"
+	if [ -d "$builddir/crates/genesis-web/dist" ]; then
+		mkdir -p "$subpkgdir/usr/share/genesis/web"
+		cp -r "$builddir/crates/genesis-web/dist/." \
+			"$subpkgdir/usr/share/genesis/web/"
 	fi
 
-	install -Dm644 "$builddir/packaging/flatpak/moe.dabney.calibrers.desktop" \
-		"$subpkgdir/usr/share/applications/moe.dabney.calibrers.desktop"
-	install -Dm644 "$builddir/packaging/flatpak/moe.dabney.calibrers.metainfo.xml" \
-		"$subpkgdir/usr/share/metainfo/moe.dabney.calibrers.metainfo.xml"
+	install -Dm644 "$builddir/packaging/flatpak/moe.dabney.genesis.desktop" \
+		"$subpkgdir/usr/share/applications/moe.dabney.genesis.desktop"
+	install -Dm644 "$builddir/packaging/flatpak/moe.dabney.genesis.metainfo.xml" \
+		"$subpkgdir/usr/share/metainfo/moe.dabney.genesis.metainfo.xml"
 }
 
 openrc() {
 	pkgdesc="$pkgdesc (OpenRC init script)"
 	install_if="$pkgname-server=$pkgver-r$pkgrel openrc"
 
-	install -Dm755 "$srcdir/calibre-rs.initd" \
-		"$subpkgdir/etc/init.d/calibre-rs"
+	install -Dm755 "$srcdir/genesis.initd" \
+		"$subpkgdir/etc/init.d/genesis"
 }

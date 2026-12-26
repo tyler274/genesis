@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Stage SteamPipe depots for calibre-rs into target/steam-stage/ (gitignored),
+# Stage SteamPipe depots for Genesis into target/steam-stage/ (gitignored),
 # copy shared web dist + THIRD_PARTY_NOTICES.md, write distribution-policy.json,
 # render SteamPipe VDF templates, and run audit-steam-licenses.sh automatically.
 #
 # Default: 100% free / non-commercial Steam release (DistributionProfile::NonCommercial;
 # permits k2-fsa/OmniVoice CC-BY-NC-4.0 with attribution).
-# Pass --commercial-safe (or CALIBRE_RS_DISTRIBUTION_PROFILE=commercial) for fail-closed
-# commercial mode stripping all CC-BY-NC / OmniVoice assets and manifests.
+# Pass --commercial-safe (or GENESIS_DISTRIBUTION_PROFILE=commercial / legacy CALIBRE_RS_DISTRIBUTION_PROFILE=commercial)
+# for fail-closed commercial mode stripping all CC-BY-NC / OmniVoice assets and manifests.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
@@ -18,15 +18,16 @@ VDF_OUT_DIR="${REPO_ROOT}/target/steam-vdf"
 REQUIRE_ALL_PLATFORMS=0
 STRICT_RELEASE=0
 COMMERCIAL_SAFE=0
-if [ "${CALIBRE_RS_DISTRIBUTION_PROFILE:-non_commercial}" = "commercial" ] || [ "${CALIBRE_RS_COMMERCIAL_SAFE:-0}" = "1" ]; then
+if [ "${GENESIS_DISTRIBUTION_PROFILE:-${CALIBRE_RS_DISTRIBUTION_PROFILE:-non_commercial}}" = "commercial" ] \
+  || [ "${GENESIS_COMMERCIAL_SAFE:-${CALIBRE_RS_COMMERCIAL_SAFE:-0}}" = "1" ]; then
   COMMERCIAL_SAFE=1
 fi
 
 RELEASE_BIN_DIR="${LINUX_RELEASE_BIN_DIR:-${REPO_ROOT}/target/release}"
 DEBUG_BIN_DIR="${LINUX_DEBUG_BIN_DIR:-${REPO_ROOT}/target/debug}"
 WINDOWS_BIN_DIR="${WINDOWS_BIN_DIR:-${REPO_ROOT}/target/x86_64-pc-windows-msvc/release}"
-MACOS_APP_DIR="${MACOS_APP_DIR:-${REPO_ROOT}/target/macos/Calibre-RS.app}"
-WEB_DIST_DIR="${WEB_DIST_DIR:-${REPO_ROOT}/crates/calibre-web/dist}"
+MACOS_APP_DIR="${MACOS_APP_DIR:-${REPO_ROOT}/target/macos/Genesis.app}"
+WEB_DIST_DIR="${WEB_DIST_DIR:-${REPO_ROOT}/crates/genesis-web/dist}"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -57,8 +58,8 @@ Usage: $0 [--stage-dir <path>] [--commercial-safe] [--strict-release] [--require
 Stages Steam depots into target/steam-stage/ (gitignored):
   linux_x64/        Steam Linux Runtime 3.0 (sniper) wrapper + CLI/server binaries
   windows_x64/      Windows x64 binaries (if built)
-  macos_universal/  Calibre-RS.app bundle (if built)
-  shared_web/       crates/calibre-web/dist/ + THIRD_PARTY_NOTICES.md + distribution-policy.json
+  macos_universal/  Genesis.app bundle (if built)
+  shared_web/       crates/genesis-web/dist/ + THIRD_PARTY_NOTICES.md + distribution-policy.json
 
 Default profile is non_commercial (free Steam release, CC-BY-NC-4.0 attributed).
 Pass --commercial-safe to enforce fail-closed commercial mode and strip CC-BY-NC/OmniVoice manifests.
@@ -111,31 +112,39 @@ if [ "${COMMERCIAL_SAFE}" -eq 1 ]; then
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Steam Linux Runtime 3.0 (sniper) launcher wrapper for calibre-rs (commercial-safe).
+# Steam Linux Runtime 3.0 (sniper) launcher wrapper for Genesis (commercial-safe).
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+export GENESIS_DISTRIBUTION_PROFILE="commercial"
+export GENESIS_COMMERCIAL_SAFE="1"
+export GENESIS_STEAM_BUILD="1"
+export GENESIS_WEB_DIR="${SCRIPT_DIR}/web"
 export CALIBRE_RS_DISTRIBUTION_PROFILE="commercial"
 export CALIBRE_RS_COMMERCIAL_SAFE="1"
 export CALIBRE_RS_STEAM_BUILD="1"
 export CALIBRE_RS_WEB_DIR="${SCRIPT_DIR}/web"
 
-DATA_BASE="${XDG_DATA_HOME:-${HOME}/.local/share}/calibre-rs"
-LIBRARY_DIR="${CALIBRE_RS_LIBRARY:-${DATA_BASE}/library}"
-STATE_DIR="${CALIBRE_RS_STATE_DIR:-${DATA_BASE}/steam-cloud}"
+DATA_BASE="${XDG_DATA_HOME:-${HOME}/.local/share}/genesis"
+LIBRARY_DIR="${GENESIS_LIBRARY:-${CALIBRE_RS_LIBRARY:-${DATA_BASE}/library}}"
+STATE_DIR="${GENESIS_STATE_DIR:-${CALIBRE_RS_STATE_DIR:-${DATA_BASE}/steam-cloud}}"
 mkdir -p "${LIBRARY_DIR}" "${STATE_DIR}"
 
 if [ "${SteamDeck:-0}" = "1" ]; then
+  export GENESIS_STEAM_DECK="1"
+  export GENESIS_VIEWPORT_WIDTH="${GENESIS_VIEWPORT_WIDTH:-${CALIBRE_RS_VIEWPORT_WIDTH:-1280}}"
+  export GENESIS_VIEWPORT_HEIGHT="${GENESIS_VIEWPORT_HEIGHT:-${CALIBRE_RS_VIEWPORT_HEIGHT:-800}}"
+  export GENESIS_VIRTUAL_KEYBOARD="1"
   export CALIBRE_RS_STEAM_DECK="1"
-  export CALIBRE_RS_VIEWPORT_WIDTH="${CALIBRE_RS_VIEWPORT_WIDTH:-1280}"
-  export CALIBRE_RS_VIEWPORT_HEIGHT="${CALIBRE_RS_VIEWPORT_HEIGHT:-800}"
+  export CALIBRE_RS_VIEWPORT_WIDTH="${GENESIS_VIEWPORT_WIDTH}"
+  export CALIBRE_RS_VIEWPORT_HEIGHT="${GENESIS_VIEWPORT_HEIGHT}"
   export CALIBRE_RS_VIRTUAL_KEYBOARD="1"
 fi
 
-HOST="${CALIBRE_RS_HOST:-127.0.0.1}"
-PORT="${CALIBRE_RS_PORT:-8080}"
-SERVER_BIN="${SCRIPT_DIR}/calibre-server-rs"
+HOST="${GENESIS_HOST:-${CALIBRE_RS_HOST:-127.0.0.1}}"
+PORT="${GENESIS_PORT:-${CALIBRE_RS_PORT:-8080}}"
+SERVER_BIN="${SCRIPT_DIR}/genesis-server"
 if [ ! -x "${SERVER_BIN}" ]; then
-  echo "ERROR: calibre-server-rs binary not found or not executable at ${SERVER_BIN}" >&2
+  echo "ERROR: genesis-server binary not found or not executable at ${SERVER_BIN}" >&2
   exit 1
 fi
 
@@ -143,7 +152,7 @@ exec "${SERVER_BIN}" \
   --library "${LIBRARY_DIR}" \
   --host "${HOST}" \
   --port "${PORT}" \
-  --web-dir "${CALIBRE_RS_WEB_DIR}" \
+  --web-dir "${GENESIS_WEB_DIR}" \
   "$@"
 EOF
   chmod 0755 "${STAGE_DIR}/linux_x64/launch-steam-linux.sh"
@@ -152,10 +161,10 @@ else
 fi
 
 LINUX_BINS=(
-  calibre-server-rs
-  calibredb-rs
-  ebook-convert-rs
-  audiobook-rs
+  genesis-server
+  genesis-db
+  genesis-convert
+  genesis-audiobook
 )
 LINUX_STAGED=()
 LINUX_MISSING=()
@@ -184,11 +193,11 @@ fi
 
 # 2. Stage Windows x64 depot (if cross-compiled binaries exist).
 WIN_BINS=(
-  calibre-rs.exe
-  calibre-server-rs.exe
-  calibredb-rs.exe
-  ebook-convert-rs.exe
-  audiobook-rs.exe
+  genesis-desktop.exe
+  genesis-server.exe
+  genesis-db.exe
+  genesis-convert.exe
+  genesis-audiobook.exe
 )
 WIN_STAGED=()
 for bin in "${WIN_BINS[@]}"; do
@@ -207,7 +216,7 @@ fi
 
 # 3. Stage macOS Universal depot (if app bundle exists).
 if [ -d "${MACOS_APP_DIR}" ]; then
-  copy_fast "${MACOS_APP_DIR}" "${STAGE_DIR}/macos_universal/Calibre-RS.app"
+  copy_fast "${MACOS_APP_DIR}" "${STAGE_DIR}/macos_universal/Genesis.app"
 else
   if [ "${REQUIRE_ALL_PLATFORMS}" -eq 1 ]; then
     echo "ERROR: missing macOS bundle at ${MACOS_APP_DIR}" >&2
@@ -301,6 +310,8 @@ echo "==> Stripped ${STRIPPED_COUNT} disallowed asset/weight file(s)"
 
 # 6. Render SteamPipe VDF templates (using placeholder defaults if env vars are unset).
 export STEAM_APP_ID="${STEAM_APP_ID:-480}"
+export GENESIS_VERSION="${VERSION}"
+export GENESIS_DISTRIBUTION_PROFILE="${PROFILE}"
 export CALIBRE_RS_VERSION="${VERSION}"
 export CALIBRE_RS_DISTRIBUTION_PROFILE="${PROFILE}"
 export STEAM_BRANCH="${STEAM_BRANCH:-beta}"

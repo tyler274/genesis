@@ -1,0 +1,52 @@
+[Unit]
+Description=Genesis OPDS, Sync, and Audiobook Studio Server
+Documentation=https://github.com/tyler274/genesis
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=genesis genesis/library genesis/state
+StateDirectoryMode=0750
+Environment=GENESIS_SERVER_HOST=127.0.0.1
+Environment=GENESIS_SERVER_PORT=8080
+Environment=GENESIS_LIBRARY=/var/lib/genesis/library
+Environment=GENESIS_STATE_DIR=/var/lib/genesis/state
+Environment=GENESIS_WEB_DIR=/usr/share/genesis/web
+EnvironmentFile=-/etc/default/genesis
+ExecStart=/usr/bin/genesis-server \
+  --host ${GENESIS_SERVER_HOST} \
+  --port ${GENESIS_SERVER_PORT} \
+  --library ${GENESIS_LIBRARY} \
+  --state-dir ${GENESIS_STATE_DIR} \
+  --web-dir ${GENESIS_WEB_DIR} \
+  --auth-required
+Restart=on-failure
+RestartSec=5s
+
+# Hardening
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+LockPersonality=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service ~@privileged
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

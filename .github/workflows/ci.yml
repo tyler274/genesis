@@ -102,26 +102,26 @@ jobs:
       - name: Run Project Gutenberg corpus verification (release)
         env:
           CI: "true"
-        run: cargo test --release -p calibre-formats --test gutenberg_corpus -- --nocapture
+        run: cargo test --release -p genesis-formats --test gutenberg_corpus -- --nocapture
 
       - name: Run Property & Fuzz-Corpus tests
         run: |
-          cargo test -p calibre-formats --test property_and_fuzz --offline
-          cargo test -p calibre-reader --test property_and_fuzz --offline
-          cargo test -p calibre-studio --test property_and_fuzz --offline
+          cargo test -p genesis-formats --test property_and_fuzz --offline
+          cargo test -p genesis-reader --test property_and_fuzz --offline
+          cargo test -p genesis-studio --test property_and_fuzz --offline
 
       - name: Run Chaos Monkey & Red-Team Regression tests
-        run: cargo test -p calibre-server --test chaos_monkey --offline
+        run: cargo test -p genesis-server --test chaos_monkey --offline
 
       - name: Run Comic & Mihon Parity tests
         run: |
-          cargo test -p calibre-formats --test comics_tests --offline
-          cargo test -p calibre-formats --test mihon_local_tests --offline
-          cargo test -p calibre-server --test comics_api --offline
-          cargo test -p calibre-server --test mihon_parity_api --offline
+          cargo test -p genesis-formats --test comics_tests --offline
+          cargo test -p genesis-formats --test mihon_local_tests --offline
+          cargo test -p genesis-server --test comics_api --offline
+          cargo test -p genesis-server --test mihon_parity_api --offline
 
   wasm-build:
-    name: WASM builds (calibre-studio & calibre-web)
+    name: WASM builds (genesis-studio & genesis-web)
     runs-on: ubuntu-latest
     needs: check-hygiene
     steps:
@@ -147,14 +147,14 @@ jobs:
         with:
           workspaces: genesis
 
-      - name: Check calibre-studio wasm32-unknown-unknown build
-        run: cargo check -p calibre-studio --no-default-features --target wasm32-unknown-unknown
+      - name: Check genesis-studio wasm32-unknown-unknown build
+        run: cargo check -p genesis-studio --no-default-features --target wasm32-unknown-unknown
 
-      - name: Check calibre-web wasm32-unknown-unknown build
-        run: cargo check --manifest-path crates/calibre-web/Cargo.toml --target wasm32-unknown-unknown
+      - name: Check genesis-web wasm32-unknown-unknown build
+        run: cargo check --manifest-path crates/genesis-web/Cargo.toml --target wasm32-unknown-unknown
 
-      - name: Run calibre-web host tests
-        run: cargo test --manifest-path crates/calibre-web/Cargo.toml
+      - name: Run genesis-web host tests
+        run: cargo test --manifest-path crates/genesis-web/Cargo.toml
 
   tauri-test:
     name: Tauri shell tests
@@ -188,16 +188,16 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: genesis/apps/calibre-tauri/src-tauri
+          workspaces: genesis/apps/genesis-tauri/src-tauri
 
       - name: Ensure Tauri frontendDist directory exists
-        run: mkdir -p crates/calibre-web/dist
+        run: mkdir -p crates/genesis-web/dist
 
-      - name: Run calibre-tauri tests
-        run: cargo test --manifest-path apps/calibre-tauri/src-tauri/Cargo.toml
+      - name: Run genesis-tauri tests
+        run: cargo test --manifest-path apps/genesis-tauri/src-tauri/Cargo.toml
 
       - name: Run Desktop Embedded Full-Workflow & Chaos tests
-        run: cargo test --manifest-path apps/calibre-tauri/src-tauri/Cargo.toml --test desktop_workflows_and_chaos --offline
+        run: cargo test --manifest-path apps/genesis-tauri/src-tauri/Cargo.toml --test desktop_workflows_and_chaos --offline
 
   python-typecheck:
     name: Python strict typecheck (differential tests)

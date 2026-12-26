@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build RPM packages (calibre-rs, calibre-rs-cli, calibre-rs-server) for
+# Build RPM packages (genesis, genesis-cli, genesis-server) for
 # Fedora, Nobara, Bazzite, RHEL, Rocky, Alma, and openSUSE.
 # Uses system `rpmbuild` when available, or falls back to `nix shell nixpkgs#rpm`.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
-SPEC_FILE="${SCRIPT_DIR}/calibre-rs.spec"
+SPEC_FILE="${SCRIPT_DIR}/genesis.spec"
 
 MODE="bb"
 PREBUILT=0
@@ -50,50 +50,50 @@ if [ -z "${VERSION}" ]; then
 fi
 
 BINS=(
-  calibredb-rs
-  ebook-convert-rs
-  audiobook-rs
-  calibre-server-rs
-  calibre-migrate-rs
+  genesis-db
+  genesis-convert
+  genesis-audiobook
+  genesis-server
+  genesis-migrate
 )
 
 if [ "${PREBUILT}" -eq 1 ] && [ "${SKIP_BUILD}" -eq 0 ]; then
   echo "==> Building release binaries before RPM assembly"
   (cd "${REPO_ROOT}" && cargo build --release --offline \
-    -p calibre-cli -p calibre-server -p calibre-devices)
+    -p genesis-cli -p genesis-server -p genesis-devices)
 fi
 
-WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/calibre-rs-rpm.XXXXXX")"
+WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/genesis-rpm.XXXXXX")"
 trap 'rm -rf "${WORK_DIR}"' EXIT
 
 TOPDIR="${WORK_DIR}/rpmbuild"
-STAGE_SRC="${WORK_DIR}/calibre-rs-${VERSION}"
+STAGE_SRC="${WORK_DIR}/genesis-${VERSION}"
 OUT_DIR="${REPO_ROOT}/target/packages"
 
 mkdir -p "${TOPDIR}"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS} "${STAGE_SRC}" "${OUT_DIR}"
 
-echo "==> Staging source tarball for calibre-rs-${VERSION}"
+echo "==> Staging source tarball for genesis-${VERSION}"
 if [ "${PREBUILT}" -eq 1 ]; then
   mkdir -p \
     "${STAGE_SRC}/target/release" \
-    "${STAGE_SRC}/crates/calibre-web/dist" \
+    "${STAGE_SRC}/crates/genesis-web/dist" \
     "${STAGE_SRC}/packaging/deb" \
     "${STAGE_SRC}/packaging/flatpak"
   for bin in "${BINS[@]}"; do
     install -m 0755 "${REPO_ROOT}/target/release/${bin}" "${STAGE_SRC}/target/release/${bin}"
   done
-  cp -a "${REPO_ROOT}/crates/calibre-web/dist/." "${STAGE_SRC}/crates/calibre-web/dist/"
+  cp -a "${REPO_ROOT}/crates/genesis-web/dist/." "${STAGE_SRC}/crates/genesis-web/dist/"
   cp "${REPO_ROOT}/README.md" "${STAGE_SRC}/README.md"
-  cp "${REPO_ROOT}/packaging/deb/calibre-rs.service" "${STAGE_SRC}/packaging/deb/"
-  cp "${REPO_ROOT}/packaging/flatpak/moe.dabney.calibrers.desktop" "${STAGE_SRC}/packaging/flatpak/"
-  cp "${REPO_ROOT}/packaging/flatpak/moe.dabney.calibrers.metainfo.xml" "${STAGE_SRC}/packaging/flatpak/"
+  cp "${REPO_ROOT}/packaging/deb/genesis.service" "${STAGE_SRC}/packaging/deb/"
+  cp "${REPO_ROOT}/packaging/flatpak/moe.dabney.genesis.desktop" "${STAGE_SRC}/packaging/flatpak/"
+  cp "${REPO_ROOT}/packaging/flatpak/moe.dabney.genesis.metainfo.xml" "${STAGE_SRC}/packaging/flatpak/"
 else
   tar -C "${REPO_ROOT}" \
     --exclude='.git' \
     --exclude='target' \
     --exclude='.cache' \
-    --exclude='crates/calibre-web/target' \
-    --exclude='apps/calibre-tauri/src-tauri/target' \
+    --exclude='crates/genesis-web/target' \
+    --exclude='apps/genesis-tauri/src-tauri/target' \
     -cf - . | tar -C "${STAGE_SRC}" -xf -
 fi
 
@@ -108,8 +108,8 @@ if [ -n "${FORBIDDEN}" ]; then
   exit 1
 fi
 
-tar -C "${WORK_DIR}" -czf "${TOPDIR}/SOURCES/calibre-rs-${VERSION}.tar.gz" "calibre-rs-${VERSION}"
-cp "${SPEC_FILE}" "${TOPDIR}/SPECS/calibre-rs.spec"
+tar -C "${WORK_DIR}" -czf "${TOPDIR}/SOURCES/genesis-${VERSION}.tar.gz" "genesis-${VERSION}"
+cp "${SPEC_FILE}" "${TOPDIR}/SPECS/genesis.spec"
 
 RPM_ARGS=(
   "-${MODE}"
@@ -125,11 +125,11 @@ fi
 
 run_rpmbuild() {
   if command -v rpmbuild >/dev/null 2>&1; then
-    rpmbuild "${RPM_ARGS[@]}" "${TOPDIR}/SPECS/calibre-rs.spec"
+    rpmbuild "${RPM_ARGS[@]}" "${TOPDIR}/SPECS/genesis.spec"
   elif command -v nix >/dev/null 2>&1; then
     echo "==> rpmbuild not on PATH; falling back to nix shell nixpkgs#rpm"
-    nix shell --offline nixpkgs#rpm -c rpmbuild "${RPM_ARGS[@]}" "${TOPDIR}/SPECS/calibre-rs.spec" \
-      || nix shell nixpkgs#rpm -c rpmbuild "${RPM_ARGS[@]}" "${TOPDIR}/SPECS/calibre-rs.spec"
+    nix shell --offline nixpkgs#rpm -c rpmbuild "${RPM_ARGS[@]}" "${TOPDIR}/SPECS/genesis.spec" \
+      || nix shell nixpkgs#rpm -c rpmbuild "${RPM_ARGS[@]}" "${TOPDIR}/SPECS/genesis.spec"
   else
     echo "ERROR: neither rpmbuild nor nix is available" >&2
     exit 1
@@ -141,7 +141,7 @@ run_rpmbuild
 
 echo "==> Copying generated RPMs to ${OUT_DIR}"
 find "${TOPDIR}/RPMS" "${TOPDIR}/SRPMS" -type f -name '*.rpm' -exec cp -v {} "${OUT_DIR}/" \;
-for rpm in "${OUT_DIR}"/calibre-rs-*.rpm; do
+for rpm in "${OUT_DIR}"/genesis-*.rpm; do
   [ -f "${rpm}" ] || continue
   sha256sum "${rpm}" > "${rpm}.sha256"
 done

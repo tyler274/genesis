@@ -1,9 +1,9 @@
 // SteamPipe Depot Script — Linux x64 / Steam Deck
 // Target Runtime: Steam Linux Runtime 3.0 (sniper, AppID 1628350)
 // Launch Options: ./launch-steam-linux.sh
-// Contains: launch-steam-linux.sh, calibre-server-rs, calibredb-rs, ebook-convert-rs, audiobook-rs
+// Contains: launch-steam-linux.sh, genesis-server, genesis-db, genesis-convert, genesis-audiobook
 // Default Policy: DistributionProfile::NonCommercial (100% free release; allows OmniVoice CC-BY-NC-4.0 with attribution)
-// Opt-in Commercial Toggle: build-steam-depots.sh --commercial-safe / CALIBRE_RS_DISTRIBUTION_PROFILE=commercial
+// Opt-in Commercial Toggle: build-steam-depots.sh --commercial-safe / GENESIS_DISTRIBUTION_PROFILE=commercial
 
 "DepotBuild"
 {
